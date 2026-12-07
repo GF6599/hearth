@@ -9,6 +9,7 @@ use ratatui::style::Color;
 use crate::dither;
 use crate::octant::{self, CELL_HEIGHT, CELL_WIDTH, Canvas};
 use crate::scene::{Rng, Scene};
+use crate::sound::Cue;
 use crate::theme::Palette;
 
 /// Ticks from one drop to the next, about 5 to 12 seconds. The first
@@ -294,6 +295,7 @@ pub struct Ink {
     last_accent: Option<usize>,
     /// Ticks until the next drop.
     wait: u32,
+    cues: Vec<Cue>,
 }
 
 impl Ink {
@@ -312,6 +314,7 @@ impl Ink {
             next_serial: 0,
             last_accent: None,
             wait: 0,
+            cues: Vec::new(),
         }
     }
 
@@ -414,6 +417,7 @@ impl Scene for Ink {
         if width == 0 || rows == 0 {
             return;
         }
+        self.cues.push(Cue::Ink);
         if self.wait == 0 {
             self.drop_one();
             self.wait = self.rng.random_range(DROP_EVERY);
@@ -460,6 +464,10 @@ impl Scene for Ink {
         drops.retain(|drop| drop.emitting > 0 || !drop.particles.is_empty());
         self.drops = drops;
         self.time += 1;
+    }
+
+    fn drain_cues(&mut self, out: &mut Vec<Cue>) {
+        out.append(&mut self.cues);
     }
 
     fn set_progress(&mut self, progress: f64) -> bool {

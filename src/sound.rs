@@ -17,6 +17,7 @@ pub enum Cue {
         /// bottom of a draw back to 1 at the top of the strongest run up.
         swell: f32,
     },
+    Ink,
     /// The weather scene shows a clear sky by day. Each sky of the weather
     /// has a cue of its own.
     ClearDay,
@@ -176,6 +177,8 @@ static TYPING: Track = Track::new(include_bytes!("../sounds/typing.mp3"), 1.0);
 static FIRE: Track = Track::new(include_bytes!("../sounds/fire.mp3"), 1.0);
 static RIVER: Track = Track::new(include_bytes!("../sounds/river.mp3"), 1.0);
 static TIDE: Track = Track::new(include_bytes!("../sounds/tide.mp3"), 1.0);
+// The underwater recording of the ink is louder than the river and the tide.
+static INK: Track = Track::new(include_bytes!("../sounds/ink.mp3"), 0.6);
 // The meadow and the cave of the fog were recorded more than 30 dB under
 // the storm and the wind of the snow.
 static CLEAR_DAY: Track = Track::new(include_bytes!("../sounds/clear_day.mp3"), 8.8);
@@ -199,6 +202,7 @@ fn tracks(cue: Cue) -> (&'static Track, Option<&'static Track>) {
         Cue::Fire => (&FIRE, None),
         Cue::River => (&RIVER, None),
         Cue::Tide { .. } => (&TIDE, None),
+        Cue::Ink => (&INK, None),
         Cue::ClearDay => (&CLEAR_DAY, None),
         Cue::ClearNight => (&CLEAR_NIGHT, None),
         Cue::Cloud => (&CLOUD, None),
@@ -407,6 +411,7 @@ pub struct Mixer {
     river: Bed,
     tide: Bed,
     swell: Swell,
+    ink: Bed,
     clear_day: Bed,
     clear_night: Bed,
     cloud: Bed,
@@ -431,6 +436,7 @@ impl Mixer {
             river: Bed::new(&RIVER, rate),
             tide: Bed::new(&TIDE, rate),
             swell: Swell::new(rate, (SWELL_QUIET, SWELL_LOUD)),
+            ink: Bed::new(&INK, rate),
             clear_day: Bed::new(&CLEAR_DAY, rate),
             clear_night: Bed::new(&CLEAR_NIGHT, rate),
             cloud: Bed::new(&CLOUD, rate),
@@ -462,6 +468,7 @@ impl Mixer {
                 self.tide.cue();
                 self.swell.target = swell;
             }
+            Cue::Ink => self.ink.cue(),
             Cue::ClearDay => self.clear_day.cue(),
             Cue::ClearNight => self.clear_night.cue(),
             Cue::Cloud => self.cloud.cue(),
@@ -486,6 +493,7 @@ impl Mixer {
                 &mut self.fire,
                 &mut self.river,
                 &mut self.tide,
+                &mut self.ink,
                 &mut self.clear_day,
                 &mut self.clear_night,
                 &mut self.cloud,
@@ -524,6 +532,7 @@ impl Mixer {
             self.fire.frame(),
             self.river.frame(),
             self.tide.frame().map(|sample| sample * swell),
+            self.ink.frame(),
             self.clear_day.frame(),
             self.clear_night.frame(),
             self.cloud.frame(),
