@@ -2,6 +2,7 @@
 
 use hearth::scene::{Rng, Scene};
 use hearth::scenes::aquarium::{Aquarium, BUBBLE, Heading};
+use hearth::sound::Cue;
 use hearth::theme;
 use rand::SeedableRng;
 use ratatui::buffer::Buffer;
@@ -142,4 +143,40 @@ fn a_fish_taller_than_the_water_is_not_spawned() {
         .filter(|&p| p.y > 0 && buffer[p].symbol() != " ")
         .collect();
     assert!(drawn.is_empty(), "{drawn:?}");
+}
+
+fn cues_of_one_tick(scene: &mut Aquarium, area: Rect) -> Vec<Cue> {
+    scene.tick(area);
+    let mut cues = Vec::new();
+    scene.drain_cues(&mut cues);
+    cues
+}
+
+/// The aquarium sends its cue on each tick while it has cells to draw in.
+/// Given: a new aquarium.
+/// When: it ticks in a pane, then in a pane with no cells.
+/// Then: each tick in the pane sends one aquarium cue, and a tick with no
+/// cells sends none.
+///
+/// Why it matters: the recording holds only a moment past its last cue, so
+/// a tick with no cue is heard as a gap, and a tank that nobody can see must
+/// not be heard.
+#[test]
+fn an_aquarium_in_a_pane_sends_one_cue_each_tick() {
+    // Given:
+    let mut scene = Aquarium::new(rng(), &theme::ROSE_PINE);
+
+    for _ in 0..3 {
+        // When:
+        let cues = cues_of_one_tick(&mut scene, Rect::new(0, 0, 20, 10));
+
+        // Then:
+        assert_eq!(cues, [Cue::Aquarium]);
+    }
+
+    // When:
+    let cues = cues_of_one_tick(&mut scene, Rect::new(0, 0, 0, 10));
+
+    // Then:
+    assert_eq!(cues, []);
 }
