@@ -38,6 +38,7 @@ sounds:
     ffmpeg -y -loglevel error -ss 4 -t 14 -i https://cdn.freesound.org/previews/128/128093_2338241-hq.mp3 -c copy -map_metadata -1 sounds/foghorn.mp3
     curl -sfL https://cdn.freesound.org/previews/150/150174_229898-hq.mp3 | ffmpeg -y -loglevel error -ss 69.5 -t 45 -i pipe: -c copy -map_metadata -1 -f mp3 sounds/wind.mp3
     ffmpeg -y -loglevel error -ss 3 -t 45 -i https://cdn.freesound.org/previews/482/482167_4838691-hq.mp3 -c copy -map_metadata -1 sounds/ink.mp3
+    curl -sfL https://cdn.freesound.org/previews/878/878754_9892794-hq.mp3 | ffmpeg -y -loglevel error -ss 74 -t 45 -i pipe: -c copy -map_metadata -1 -f mp3 sounds/aquarium.mp3
 
 # Lint with the same denial level CI uses
 [group('dev')]

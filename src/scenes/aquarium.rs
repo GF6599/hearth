@@ -4,6 +4,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Color;
 
 use crate::scene::{Rng, Scene};
+use crate::sound::Cue;
 use crate::theme::Palette;
 
 pub const BUBBLE: char = 'o';
@@ -140,6 +141,7 @@ pub struct Aquarium {
     weeds: Vec<Weed>,
     stocked_by_hand: bool,
     ticks: u32,
+    cues: Vec<Cue>,
 }
 
 impl Aquarium {
@@ -153,6 +155,7 @@ impl Aquarium {
             weeds: Vec::new(),
             stocked_by_hand: false,
             ticks: 0,
+            cues: Vec::new(),
         }
     }
 
@@ -302,12 +305,17 @@ impl Scene for Aquarium {
         if area.width == 0 || area.height == 0 {
             return;
         }
+        self.cues.push(Cue::Aquarium);
         self.ticks = self.ticks.wrapping_add(1);
         if !self.stocked_by_hand {
             self.stock();
         }
         self.swim();
         self.rise();
+    }
+
+    fn drain_cues(&mut self, out: &mut Vec<Cue>) {
+        out.append(&mut self.cues);
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
