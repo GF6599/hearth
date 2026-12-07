@@ -9,6 +9,7 @@ use hearth::scene::{Rng, Scene};
 use hearth::scenes::ink::{
     self, BLENDS, Currents, DROP_EVERY, EMIT_TICKS, FULL_INK, Ink, LIFETIME, TONES, Tones,
 };
+use hearth::sound::Cue;
 use hearth::theme::{self, Palette};
 use rand::SeedableRng;
 use ratatui::buffer::Buffer;
@@ -744,4 +745,40 @@ fn the_currents_still_shift_after_a_long_run() {
         // Then:
         assert!(change >= 0.001, "seed {seed}: {change}");
     }
+}
+
+fn cues_of_one_tick(scene: &mut Ink, area: Rect) -> Vec<Cue> {
+    scene.tick(area);
+    let mut cues = Vec::new();
+    scene.drain_cues(&mut cues);
+    cues
+}
+
+/// The ink sends its cue on each tick while it has cells to draw in.
+/// Given: a new ink scene.
+/// When: it ticks in a pane, then in a pane with no cells.
+/// Then: each tick in the pane sends one ink cue, and a tick with no cells
+/// sends none.
+///
+/// Why it matters: the recording holds only a moment past its last cue, so
+/// a tick with no cue is heard as a gap, and water that nobody can see must
+/// not be heard.
+#[test]
+fn ink_in_a_pane_sends_one_cue_each_tick() {
+    // Given:
+    let mut scene = Ink::new(Rng::seed_from_u64(1), &theme::ROSE_PINE);
+
+    for _ in 0..3 {
+        // When:
+        let cues = cues_of_one_tick(&mut scene, AREA);
+
+        // Then:
+        assert_eq!(cues, [Cue::Ink]);
+    }
+
+    // When:
+    let cues = cues_of_one_tick(&mut scene, Rect::new(0, 0, 0, 10));
+
+    // Then:
+    assert_eq!(cues, []);
 }

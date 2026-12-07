@@ -17,7 +17,7 @@ const RATE: u32 = 48_000;
 const AREA: Rect = Rect::new(0, 0, 80, 20);
 /// The recordings that loop while their scene runs, as the typing stops and
 /// starts with its keys.
-const SCENE_RECORDINGS: [Cue; 3] = [Cue::Fire, Cue::River, Cue::Tide { swell: 1.0 }];
+const SCENE_RECORDINGS: [Cue; 4] = [Cue::Fire, Cue::River, Cue::Tide { swell: 1.0 }, Cue::Ink];
 /// The recordings of the weather, one for each sky, with the wind at the
 /// strength of a mean gust.
 const WEATHER_RECORDINGS: [Cue; 8] = [
@@ -246,7 +246,7 @@ fn each_scene_recording_plays_in_stereo() {
 
 /// Each looping recording plays near the level of the others with no drop.
 /// Given: a mixer for each recording that loops: the fire, the river, the
-/// tide and each sky of the weather.
+/// tide, the ink and each sky of the weather.
 /// When: its cue comes on every tick for a minute, which plays the recording
 /// through more than once.
 /// Then: after the fade in, the minute plays from -37 to -29 dB, no sample
@@ -288,7 +288,7 @@ fn each_looping_recording_plays_near_one_level_with_no_drop() {
 
 /// Each looping cue plays its own recording.
 /// Given: a mixer for each recording that loops: the fire, the river, the
-/// tide and each sky of the weather.
+/// tide, the ink and each sky of the weather.
 /// When: its cue comes on every tick for three seconds.
 /// Then: the frames of each cue differ from the frames of every other cue.
 ///
