@@ -219,6 +219,21 @@ fn tracks(cue: Cue) -> (&'static Track, Option<&'static Track>) {
     }
 }
 
+/// The cues whose bed plays at one gain, with no swell or gust to follow
+/// and no shot over it.
+const STEADY: [Cue; 10] = [
+    Cue::Typing,
+    Cue::Fire,
+    Cue::River,
+    Cue::Ink,
+    Cue::Aquarium,
+    Cue::ClearDay,
+    Cue::ClearNight,
+    Cue::Cloud,
+    Cue::Rain,
+    Cue::Snow,
+];
+
 /// Says if the recordings of `cue` are decoded, so the cue plays with no
 /// wait.
 pub fn decoded(cue: Cue) -> bool {
@@ -409,18 +424,10 @@ impl Swell {
 /// test renders it offline.
 #[derive(Debug)]
 pub struct Mixer {
-    typing: Bed,
-    fire: Bed,
-    river: Bed,
+    /// One bed for each cue of `STEADY`, in its order.
+    steady: [Bed; STEADY.len()],
     tide: Bed,
     swell: Swell,
-    ink: Bed,
-    aquarium: Bed,
-    clear_day: Bed,
-    clear_night: Bed,
-    cloud: Bed,
-    rain: Bed,
-    snow: Bed,
     storm: Bed,
     thunder: Shot,
     fog: Bed,
@@ -435,18 +442,9 @@ impl Mixer {
     pub fn new(rate: u32) -> Self {
         let rate = rate as f32;
         Self {
-            typing: Bed::new(&TYPING, rate),
-            fire: Bed::new(&FIRE, rate),
-            river: Bed::new(&RIVER, rate),
+            steady: STEADY.map(|cue| Bed::new(tracks(cue).0, rate)),
             tide: Bed::new(&TIDE, rate),
             swell: Swell::new(rate, (SWELL_QUIET, SWELL_LOUD)),
-            ink: Bed::new(&INK, rate),
-            aquarium: Bed::new(&AQUARIUM, rate),
-            clear_day: Bed::new(&CLEAR_DAY, rate),
-            clear_night: Bed::new(&CLEAR_NIGHT, rate),
-            cloud: Bed::new(&CLOUD, rate),
-            rain: Bed::new(&RAIN, rate),
-            snow: Bed::new(&SNOW, rate),
             storm: Bed::new(&STORM, rate),
             thunder: Shot::new(&THUNDER, rate, THUNDER_EDGES),
             fog: Bed::new(&FOG, rate),
@@ -466,20 +464,10 @@ impl Mixer {
             return;
         }
         match cue {
-            Cue::Typing => self.typing.cue(),
-            Cue::Fire => self.fire.cue(),
-            Cue::River => self.river.cue(),
             Cue::Tide { swell } => {
                 self.tide.cue();
                 self.swell.target = swell;
             }
-            Cue::Ink => self.ink.cue(),
-            Cue::Aquarium => self.aquarium.cue(),
-            Cue::ClearDay => self.clear_day.cue(),
-            Cue::ClearNight => self.clear_night.cue(),
-            Cue::Cloud => self.cloud.cue(),
-            Cue::Rain => self.rain.cue(),
-            Cue::Snow => self.snow.cue(),
             Cue::Storm => self.storm.cue(),
             Cue::Thunder => self.thunder.cue(),
             Cue::Fog => self.fog.cue(),
@@ -488,28 +476,24 @@ impl Mixer {
                 self.wind.cue();
                 self.gust.target = gust;
             }
+            steady => {
+                if let Some(index) = STEADY.iter().position(|cue| *cue == steady) {
+                    self.steady[index].cue();
+                }
+            }
         }
     }
 
     pub fn set_on(&mut self, on: bool) {
         self.on = on;
         if !on {
-            for bed in [
-                &mut self.typing,
-                &mut self.fire,
-                &mut self.river,
+            let others = [
                 &mut self.tide,
-                &mut self.ink,
-                &mut self.aquarium,
-                &mut self.clear_day,
-                &mut self.clear_night,
-                &mut self.cloud,
-                &mut self.rain,
-                &mut self.snow,
                 &mut self.storm,
                 &mut self.fog,
                 &mut self.wind,
-            ] {
+            ];
+            for bed in self.steady.iter_mut().chain(others) {
                 bed.silence();
             }
             self.thunder.silence();
@@ -534,25 +518,20 @@ impl Mixer {
         let (swell, gust) = (self.swell.gain(), self.gust.gain());
         let (storm, fog) = (self.storm.frame(), self.fog.frame());
         let (stormy, foggy) = (self.storm.level, self.fog.level);
-        let parts = [
-            self.typing.frame(),
-            self.fire.frame(),
-            self.river.frame(),
+        let others = [
             self.tide.frame().map(|sample| sample * swell),
-            self.ink.frame(),
-            self.aquarium.frame(),
-            self.clear_day.frame(),
-            self.clear_night.frame(),
-            self.cloud.frame(),
-            self.rain.frame(),
-            self.snow.frame(),
             storm,
             self.thunder.frame().map(|sample| sample * stormy),
             fog,
             self.foghorn.frame().map(|sample| sample * foggy),
             self.wind.frame().map(|sample| sample * gust),
         ];
-        [0, 1].map(|channel| parts.iter().map(|part| part[channel]).sum::<f32>() * self.gain)
+        let mut sum = [0.0; 2];
+        for part in self.steady.iter_mut().map(Bed::frame).chain(others) {
+            sum[0] += part[0];
+            sum[1] += part[1];
+        }
+        sum.map(|sample| sample * self.gain)
     }
 }
 
