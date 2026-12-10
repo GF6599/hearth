@@ -8,6 +8,7 @@ use ratatui::style::Color;
 
 use crate::octant::{self, CELL_HEIGHT, CELL_WIDTH, COVERAGE_STEPS, Canvas};
 use crate::scene::{Rng, Scene};
+use crate::sound::Cue;
 use crate::theme::Palette;
 
 /// The shore, where the towers stand and the water starts, as a share of
@@ -136,6 +137,7 @@ impl Train {
 
 #[derive(Debug)]
 pub struct City {
+    cues: Vec<Cue>,
     palette: &'static Palette,
     rng: Rng,
     width: u16,
@@ -229,6 +231,7 @@ impl City {
         let dusk = rng.random_range(0.0..1.0);
         let next_train = rng.random_range(TRAIN_GAP.0 / 5..TRAIN_GAP.0);
         Self {
+            cues: Vec::new(),
             palette,
             rng,
             width: 0,
@@ -817,6 +820,9 @@ impl City {
 
 impl Scene for City {
     fn tick(&mut self, area: Rect) {
+        if !area.is_empty() {
+            self.cues.push(Cue::City);
+        }
         self.time += 1;
         if (area.width, area.height) != (self.width, self.height) {
             self.width = area.width;
@@ -826,6 +832,10 @@ impl Scene for City {
         }
         self.turn_a_window();
         self.run_train();
+    }
+
+    fn drain_cues(&mut self, out: &mut Vec<Cue>) {
+        out.append(&mut self.cues);
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {

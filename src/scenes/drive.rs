@@ -7,6 +7,7 @@ use ratatui::style::Color;
 
 use crate::octant::{self, CELL_HEIGHT, CELL_WIDTH, COVERAGE_STEPS, Canvas, falloff, stepped};
 use crate::scene::{Rng, Scene};
+use crate::sound::Cue;
 use crate::theme::Palette;
 
 /// The horizon as a share of the pane's height, from the top.
@@ -183,6 +184,7 @@ struct Segment {
 
 #[derive(Debug)]
 pub struct Drive {
+    cues: Vec<Cue>,
     palette: &'static Palette,
     rng: Rng,
     width: u16,
@@ -226,6 +228,7 @@ impl Drive {
             .map(|_| (rng.random_range(0.0..1.0), rng.random_range(0.0..1.0)))
             .collect();
         let mut drive = Self {
+            cues: Vec::new(),
             palette,
             rng,
             width: 0,
@@ -655,6 +658,9 @@ impl Drive {
 
 impl Scene for Drive {
     fn tick(&mut self, area: Rect) {
+        if !area.is_empty() {
+            self.cues.push(Cue::Drive);
+        }
         self.width = area.width;
         self.height = area.height;
         self.travelled += SPEED;
@@ -674,6 +680,10 @@ impl Scene for Drive {
                 .push(travelled + (road_rows.max(1) as f64).min(AHEAD));
             self.next_car = travelled + self.rng.random_range(TRAFFIC_GAP.0..TRAFFIC_GAP.1);
         }
+    }
+
+    fn drain_cues(&mut self, out: &mut Vec<Cue>) {
+        out.append(&mut self.cues);
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {

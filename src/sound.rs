@@ -23,6 +23,8 @@ pub enum Cue {
     Constellations,
     Bonsai,
     Murmuration,
+    City,
+    Drive,
     /// The weather scene shows a clear sky by day. Each sky of the weather
     /// has a cue of its own.
     ClearDay,
@@ -189,6 +191,8 @@ static EMBERS: Track = Track::new(include_bytes!("../sounds/embers.mp3"), 1.2);
 static CONSTELLATIONS: Track = Track::new(include_bytes!("../sounds/constellations.mp3"), 2.2);
 static BONSAI: Track = Track::new(include_bytes!("../sounds/bonsai.mp3"), 2.8);
 static MURMURATION: Track = Track::new(include_bytes!("../sounds/murmuration.mp3"), 1.0);
+static CITY: Track = Track::new(include_bytes!("../sounds/city.mp3"), 1.0);
+static DRIVE: Track = Track::new(include_bytes!("../sounds/drive.mp3"), 1.2);
 // The meadow and the cave of the fog were recorded more than 30 dB under
 // the storm and the wind of the snow.
 static CLEAR_DAY: Track = Track::new(include_bytes!("../sounds/clear_day.mp3"), 8.8);
@@ -218,6 +222,8 @@ fn tracks(cue: Cue) -> (&'static Track, Option<&'static Track>) {
         Cue::Constellations => (&CONSTELLATIONS, None),
         Cue::Bonsai => (&BONSAI, None),
         Cue::Murmuration => (&MURMURATION, None),
+        Cue::City => (&CITY, None),
+        Cue::Drive => (&DRIVE, None),
         Cue::ClearDay => (&CLEAR_DAY, None),
         Cue::ClearNight => (&CLEAR_NIGHT, None),
         Cue::Cloud => (&CLOUD, None),
@@ -233,7 +239,7 @@ fn tracks(cue: Cue) -> (&'static Track, Option<&'static Track>) {
 
 /// The cues whose bed plays at one gain, with no swell or gust to follow
 /// and no shot over it.
-const STEADY: [Cue; 14] = [
+const STEADY: [Cue; 16] = [
     Cue::Typing,
     Cue::Fire,
     Cue::River,
@@ -243,6 +249,8 @@ const STEADY: [Cue; 14] = [
     Cue::Constellations,
     Cue::Bonsai,
     Cue::Murmuration,
+    Cue::City,
+    Cue::Drive,
     Cue::ClearDay,
     Cue::ClearNight,
     Cue::Cloud,
