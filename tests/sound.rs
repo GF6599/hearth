@@ -5,11 +5,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use hearth::app::App;
-use hearth::config::Config;
+use hearth::config::{Background, Config};
 use hearth::corpus::Corpus;
 use hearth::pane::Direction;
-use hearth::scene::{QUARTERS_PER_TICK, Rate, SceneKind, TICK_RATE};
+use hearth::scene::{QUARTERS_PER_TICK, Rate, SceneKind, Settings, TICK_RATE};
+use hearth::scenes::typing::Speed;
 use hearth::sound::{Cue, Mixer, Volume};
+use hearth::theme;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
@@ -23,6 +25,11 @@ const SCENE_RECORDINGS: [Cue; 5] = [
     Cue::Tide { swell: 1.0 },
     Cue::Ink,
     Cue::Aquarium,
+];
+/// The scenes that loop one recording at one level while they run.
+const SCENE_BEDS: [(SceneKind, Cue); 2] = [
+    (SceneKind::Embers, Cue::Embers),
+    (SceneKind::Constellations, Cue::Constellations),
 ];
 /// The recordings of the weather, one for each sky, with the wind at the
 /// strength of a mean gust.
@@ -40,9 +47,16 @@ const WEATHER_RECORDINGS: [Cue; 8] = [
 const THUNDER_SECONDS: f64 = 18.5;
 const FOGHORN_SECONDS: f64 = 14.0;
 
+fn scene_recordings() -> Vec<Cue> {
+    SCENE_RECORDINGS
+        .into_iter()
+        .chain(SCENE_BEDS.map(|(_, cue)| cue))
+        .collect()
+}
+
 /// Every recording that loops while its cue comes.
 fn looping() -> Vec<Cue> {
-    SCENE_RECORDINGS
+    scene_recordings()
         .into_iter()
         .chain(WEATHER_RECORDINGS)
         .collect()
@@ -221,7 +235,7 @@ fn a_mixer_that_is_off_is_silent_and_forgets_its_cues() {
 /// channel it loses the place it was recorded in.
 #[test]
 fn each_scene_recording_plays_in_stereo() {
-    for cue in SCENE_RECORDINGS {
+    for cue in scene_recordings() {
         // Given:
         let mut mixer = Mixer::new(RATE);
 
@@ -252,7 +266,7 @@ fn each_scene_recording_plays_in_stereo() {
 
 /// Each looping recording plays near the level of the others with no drop.
 /// Given: a mixer for each recording that loops: the fire, the river, the
-/// tide, the ink, the aquarium and each sky of the weather.
+/// tide, the ink, the aquarium, each scene bed and each sky of the weather.
 /// When: its cue comes on every tick for a minute, which plays the recording
 /// through more than once.
 /// Then: after the fade in, the minute plays from -37 to -29 dB, no sample
@@ -294,7 +308,7 @@ fn each_looping_recording_plays_near_one_level_with_no_drop() {
 
 /// Each looping cue plays its own recording.
 /// Given: a mixer for each recording that loops: the fire, the river, the
-/// tide, the ink, the aquarium and each sky of the weather.
+/// tide, the ink, the aquarium, each scene bed and each sky of the weather.
 /// When: its cue comes on every tick for three seconds.
 /// Then: the frames of each cue differ from the frames of every other cue.
 ///
@@ -319,6 +333,48 @@ fn each_looping_cue_plays_its_own_recording() {
                 "{cue:?} plays the same as {other:?}"
             );
         }
+    }
+}
+
+/// Each scene with a bed sends its cue on each tick while it has cells.
+/// Given: each of these scenes, built from its kind.
+/// When: it ticks three times in a pane, then once in a pane with no cells.
+/// Then: each tick in the pane sends its own cue once, and the tick with
+/// no cells sends none.
+///
+/// Why it matters: a scene that sends no cue runs in silence, and one that
+/// sends the cue of another scene plays the wrong recording.
+#[test]
+fn each_scene_with_a_bed_sends_its_cue_each_tick() {
+    let corpus = Arc::new(Corpus::embedded());
+    for (kind, cue) in SCENE_BEDS {
+        // Given:
+        let mut scene = kind.build(
+            7,
+            &theme::ROSE_PINE,
+            Background::Theme,
+            &corpus,
+            Speed::DEFAULT,
+            Settings::DEFAULT,
+        );
+
+        for _ in 0..3 {
+            // When:
+            scene.tick(AREA);
+            let mut cues = Vec::new();
+            scene.drain_cues(&mut cues);
+
+            // Then:
+            assert_eq!(cues, [cue], "{kind:?}");
+        }
+
+        // When:
+        scene.tick(Rect::new(0, 0, 0, 10));
+        let mut cues = Vec::new();
+        scene.drain_cues(&mut cues);
+
+        // Then:
+        assert_eq!(cues, [], "{kind:?}");
     }
 }
 
@@ -663,7 +719,7 @@ fn a_change_of_weather_fades_one_sound_into_the_next() {
 /// Why it matters: `m` must stop the sound at once, not after its fade.
 #[test]
 fn turning_the_mixer_off_silences_a_scene_recording_at_once() {
-    for cue in SCENE_RECORDINGS {
+    for cue in scene_recordings() {
         // Given:
         let mut mixer = Mixer::new(RATE);
         played(&mut mixer, ticks(1.0), cue, |_| true);
@@ -719,7 +775,7 @@ fn zero_volume_is_silent() {
     let mut heard = 0.0_f32;
     for _ in 0..ticks(3.0) {
         mixer.play(Cue::Typing);
-        for cue in SCENE_RECORDINGS {
+        for cue in scene_recordings() {
             mixer.play(cue);
         }
         mixer.render(&mut frames);
