@@ -27,7 +27,7 @@ const SCENE_RECORDINGS: [Cue; 5] = [
     Cue::Aquarium,
 ];
 /// The scenes that loop one recording at one level while they run.
-const SCENE_BEDS: [(SceneKind, Cue); 12] = [
+const SCENE_BEDS: [(SceneKind, Cue); 13] = [
     (SceneKind::Embers, Cue::Embers),
     (SceneKind::Constellations, Cue::Constellations),
     (SceneKind::Bonsai, Cue::Bonsai),
@@ -40,6 +40,7 @@ const SCENE_BEDS: [(SceneKind, Cue); 12] = [
     (SceneKind::Pipes, Cue::Pipes),
     (SceneKind::Life, Cue::Life),
     (SceneKind::Noise, Cue::Noise),
+    (SceneKind::Solar, Cue::Solar),
 ];
 /// The recordings of the weather, one for each sky, with the wind at the
 /// strength of a mean gust.
