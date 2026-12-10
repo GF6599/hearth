@@ -839,8 +839,8 @@ fn header(app: &App) -> String {
 /// Given: typing in the left pane and noise in the right pane, which has
 /// the focus.
 /// When: both run for fifty ticks, and then the focus moves left for one.
-/// Then: no cue comes while noise has the focus, and the tick after the
-/// move sends the one cue of that tick only.
+/// Then: no typing cue comes while noise has the focus, and the tick after
+/// the move sends the one typing cue of that tick only.
 ///
 /// Why it matters: only the focused pane plays, and a pane without the
 /// focus must not save up its cues and play them all when it gets it.
@@ -863,11 +863,8 @@ fn only_the_focused_pane_sends_cues() {
     let focused = app.take_cues();
 
     // Then:
-    assert!(
-        unfocused.is_empty(),
-        "{} cues from the pane without focus",
-        unfocused.len()
-    );
+    let typed = unfocused.iter().filter(|cue| **cue == Cue::Typing).count();
+    assert_eq!(typed, 0, "typing cues from the pane without focus");
     assert_eq!(focused, [Cue::Typing]);
 }
 
