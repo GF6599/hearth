@@ -8,6 +8,7 @@ use ratatui::style::Color;
 
 use crate::octant::{self, CELL_HEIGHT, CELL_WIDTH, Canvas};
 use crate::scene::{Rng, Scene};
+use crate::sound::Cue;
 use crate::theme::Palette;
 
 /// The fire takes this share of the width, and no more than the widest
@@ -300,6 +301,7 @@ struct Spark {
 
 #[derive(Debug)]
 pub struct Embers {
+    cues: Vec<Cue>,
     rng: Rng,
     palette: &'static Palette,
     width: usize,
@@ -338,6 +340,7 @@ impl Embers {
     pub fn new(mut rng: Rng, palette: &'static Palette) -> Self {
         let settle_in = rng.random_range(SETTLE_TICKS);
         Self {
+            cues: Vec::new(),
             rng,
             palette,
             width: 0,
@@ -870,9 +873,16 @@ impl Embers {
 
 impl Scene for Embers {
     fn tick(&mut self, area: Rect) {
+        if !area.is_empty() {
+            self.cues.push(Cue::Embers);
+        }
         self.step(area);
         self.falls = self.next_falls();
         self.halo = self.light_air();
+    }
+
+    fn drain_cues(&mut self, out: &mut Vec<Cue>) {
+        out.append(&mut self.cues);
     }
 
     fn set_progress(&mut self, progress: f64) -> bool {

@@ -8,6 +8,7 @@ use ratatui::style::Color;
 
 use crate::octant::{self, CELL_HEIGHT, CELL_WIDTH, Canvas};
 use crate::scene::{Rng, Scene};
+use crate::sound::Cue;
 use crate::theme::Palette;
 
 /// The names a figure takes, one at random.
@@ -159,6 +160,7 @@ impl Meteor {
 
 #[derive(Debug)]
 pub struct Constellations {
+    cues: Vec<Cue>,
     rng: Rng,
     palette: &'static Palette,
     width: u16,
@@ -179,6 +181,7 @@ pub struct Constellations {
 impl Constellations {
     pub fn new(rng: Rng, palette: &'static Palette) -> Self {
         Self {
+            cues: Vec::new(),
             rng,
             palette,
             width: 0,
@@ -581,6 +584,9 @@ impl Constellations {
 
 impl Scene for Constellations {
     fn tick(&mut self, area: Rect) {
+        if !area.is_empty() {
+            self.cues.push(Cue::Constellations);
+        }
         if (area.width, area.height) != (self.width, self.height) {
             self.width = area.width;
             self.height = area.height;
@@ -609,6 +615,10 @@ impl Scene for Constellations {
         }
         self.figure_tick();
         self.meteor_tick();
+    }
+
+    fn drain_cues(&mut self, out: &mut Vec<Cue>) {
+        out.append(&mut self.cues);
     }
 
     fn set_progress(&mut self, progress: f64) -> bool {
