@@ -5,6 +5,7 @@ use ratatui::style::Color;
 
 use crate::octant::{self, CELL_HEIGHT, CELL_WIDTH, Canvas};
 use crate::scene::{Rng, Scene};
+use crate::sound::Cue;
 use crate::theme::Palette;
 
 /// Cells that a pipe reaches, its soft edges included, as a share of the
@@ -131,6 +132,7 @@ impl Pipe {
 /// Each pipe draws a straight run at a time.
 #[derive(Debug)]
 pub struct Pipes {
+    cues: Vec<Cue>,
     rng: Rng,
     colours: Vec<Color>,
     palette: Palette,
@@ -150,6 +152,7 @@ pub struct Pipes {
 impl Pipes {
     pub fn new(rng: Rng, palette: &Palette) -> Self {
         Self {
+            cues: Vec::new(),
             rng,
             colours: colours(palette),
             palette: *palette,
@@ -336,6 +339,9 @@ impl Pipes {
 
 impl Scene for Pipes {
     fn tick(&mut self, area: Rect) {
+        if !area.is_empty() {
+            self.cues.push(Cue::Pipes);
+        }
         if (area.width, area.height) != self.size {
             self.resize(area);
         }
@@ -348,6 +354,10 @@ impl Scene for Pipes {
             self.step();
         }
         self.show();
+    }
+
+    fn drain_cues(&mut self, out: &mut Vec<Cue>) {
+        out.append(&mut self.cues);
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {

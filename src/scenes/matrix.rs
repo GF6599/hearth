@@ -3,6 +3,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
 use crate::scene::{Rng, Scene};
+use crate::sound::Cue;
 use crate::theme::Palette;
 
 /// Half-width katakana, then digits and capitals. Full-width katakana are
@@ -86,6 +87,7 @@ fn pick(rng: &mut Rng, table: &[char]) -> char {
 
 #[derive(Debug)]
 pub struct Matrix {
+    cues: Vec<Cue>,
     rng: Rng,
     palette: &'static Palette,
     table: Vec<char>,
@@ -96,6 +98,7 @@ pub struct Matrix {
 impl Matrix {
     pub fn new(rng: Rng, palette: &'static Palette) -> Self {
         Self {
+            cues: Vec::new(),
             rng,
             palette,
             table: glyphs().collect(),
@@ -107,6 +110,9 @@ impl Matrix {
 
 impl Scene for Matrix {
     fn tick(&mut self, area: Rect) {
+        if !area.is_empty() {
+            self.cues.push(Cue::Matrix);
+        }
         if self.size != (area.width, area.height) {
             self.size = (area.width, area.height);
             self.columns = (0..area.width)
@@ -116,6 +122,10 @@ impl Scene for Matrix {
         for column in &mut self.columns {
             column.tick(&mut self.rng, &self.table, area.height);
         }
+    }
+
+    fn drain_cues(&mut self, out: &mut Vec<Cue>) {
+        out.append(&mut self.cues);
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {

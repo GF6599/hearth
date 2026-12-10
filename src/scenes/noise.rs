@@ -5,12 +5,14 @@ use ratatui::style::Color;
 
 use crate::octant::{self, Canvas};
 use crate::scene::{Cells, Rng, Scene};
+use crate::sound::Cue;
 use crate::theme::Palette;
 
 /// Soft static: a field of gradient noise that drifts across the screen,
 /// shaded from the base to the text.
 #[derive(Debug)]
 pub struct Noise {
+    cues: Vec<Cue>,
     palette: &'static Palette,
     size: (u16, u16),
     canvas: Canvas,
@@ -148,6 +150,7 @@ fn shades(palette: &Palette) -> [Color; SHADES] {
 impl Noise {
     pub fn new(mut rng: Rng, palette: &'static Palette) -> Self {
         Self {
+            cues: Vec::new(),
             palette,
             size: (0, 0),
             canvas: Canvas::new(0, 0, palette),
@@ -168,6 +171,9 @@ impl Noise {
 
 impl Scene for Noise {
     fn tick(&mut self, area: Rect) {
+        if !area.is_empty() {
+            self.cues.push(Cue::Noise);
+        }
         if self.size != (area.width, area.height) {
             self.size = (area.width, area.height);
             self.canvas = Canvas::new(area.width, area.height, self.palette);
@@ -207,6 +213,10 @@ impl Scene for Noise {
         }
         self.cells
             .draw(area, |cells| self.canvas.render(area, cells));
+    }
+
+    fn drain_cues(&mut self, out: &mut Vec<Cue>) {
+        out.append(&mut self.cues);
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {

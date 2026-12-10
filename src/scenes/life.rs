@@ -7,6 +7,7 @@ use ratatui::style::Color;
 
 use crate::octant::{self, CELL_HEIGHT, CELL_WIDTH, Canvas};
 use crate::scene::{Cells, Rng, Scene};
+use crate::sound::Cue;
 use crate::theme::Palette;
 
 /// Generations a still life or a period-two oscillator may hold before the
@@ -32,6 +33,7 @@ const TRAIL: f32 = 0.6;
 
 #[derive(Debug)]
 pub struct Life {
+    cues: Vec<Cue>,
     rng: Rng,
     palette: &'static Palette,
     width: usize,
@@ -54,6 +56,7 @@ pub struct Life {
 impl Life {
     pub fn new(rng: Rng, palette: &'static Palette) -> Self {
         Self {
+            cues: Vec::new(),
             rng,
             palette,
             width: 0,
@@ -200,6 +203,9 @@ impl Life {
 
 impl Scene for Life {
     fn tick(&mut self, area: Rect) {
+        if !area.is_empty() {
+            self.cues.push(Cue::Life);
+        }
         let width = usize::from(area.width) * CELL_WIDTH;
         let height = usize::from(area.height) * CELL_HEIGHT;
         if (width, height) != (self.width, self.height) {
@@ -219,6 +225,10 @@ impl Scene for Life {
         let mut cells = std::mem::take(&mut self.cells);
         cells.draw(area, |buf| self.draw(area, buf));
         self.cells = cells;
+    }
+
+    fn drain_cues(&mut self, out: &mut Vec<Cue>) {
+        out.append(&mut self.cues);
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
