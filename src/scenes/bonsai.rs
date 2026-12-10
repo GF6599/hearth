@@ -5,6 +5,7 @@ use ratatui::style::Color;
 use ratatui::symbols::border;
 
 use crate::scene::{Rng, Scene};
+use crate::sound::Cue;
 use crate::theme::{self, Palette};
 
 /// Steps a trunk may take. The shoots it sends out get a little more.
@@ -47,6 +48,7 @@ struct Branch {
 
 #[derive(Debug)]
 pub struct Bonsai {
+    cues: Vec<Cue>,
     rng: Rng,
     palette: &'static Palette,
     size: (u16, u16),
@@ -62,6 +64,7 @@ pub struct Bonsai {
 impl Bonsai {
     pub fn new(rng: Rng, palette: &'static Palette) -> Self {
         Self {
+            cues: Vec::new(),
             rng,
             palette,
             size: (0, 0),
@@ -305,6 +308,9 @@ fn glyphs(kind: Kind, life: u32, dx: i32, dy: i32) -> &'static str {
 
 impl Scene for Bonsai {
     fn tick(&mut self, area: Rect) {
+        if !area.is_empty() {
+            self.cues.push(Cue::Bonsai);
+        }
         if (area.width, area.height) != self.size {
             self.size = (area.width, area.height);
             self.plant();
@@ -332,6 +338,10 @@ impl Scene for Bonsai {
         }
         alive.append(&mut self.branches);
         self.branches = alive;
+    }
+
+    fn drain_cues(&mut self, out: &mut Vec<Cue>) {
+        out.append(&mut self.cues);
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {

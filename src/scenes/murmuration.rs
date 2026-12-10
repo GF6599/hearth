@@ -8,6 +8,7 @@ use ratatui::style::Color;
 use crate::config::Background;
 use crate::octant::{self, CELL_HEIGHT, CELL_WIDTH, COVERAGE_STEPS, Canvas};
 use crate::scene::{Rng, Scene};
+use crate::sound::Cue;
 use crate::theme::{self, Palette};
 
 /// The flock holds one bird for this many pixels of the pane, within the
@@ -133,6 +134,7 @@ struct Flight {
 
 #[derive(Debug)]
 pub struct Murmuration {
+    cues: Vec<Cue>,
     rng: Rng,
     palette: &'static Palette,
     /// The pane in pixels.
@@ -164,6 +166,7 @@ pub struct Murmuration {
 impl Murmuration {
     pub fn new(rng: Rng, palette: &'static Palette) -> Self {
         Self {
+            cues: Vec::new(),
             rng,
             palette,
             width: 0,
@@ -487,6 +490,9 @@ impl Murmuration {
 
 impl Scene for Murmuration {
     fn tick(&mut self, area: Rect) {
+        if !area.is_empty() {
+            self.cues.push(Cue::Murmuration);
+        }
         let width = usize::from(area.width) * CELL_WIDTH;
         let height = usize::from(area.height) * CELL_HEIGHT;
         if (width, height) != (self.width, self.height) {
@@ -517,6 +523,10 @@ impl Scene for Murmuration {
         };
         self.step();
         self.next = Some(self.swap(now));
+    }
+
+    fn drain_cues(&mut self, out: &mut Vec<Cue>) {
+        out.append(&mut self.cues);
     }
 
     fn set_progress(&mut self, progress: f64) -> bool {
