@@ -7,6 +7,7 @@ use ratatui::style::Color;
 
 use crate::octant::{self, CELL_HEIGHT, CELL_WIDTH, COVERAGE_STEPS, Canvas, stepped};
 use crate::scene::{Rng, Scene};
+use crate::sound::Cue;
 use crate::theme::Palette;
 
 /// Each orbit's half width as a share of the outermost, Mercury to
@@ -63,6 +64,7 @@ const LIGHT_GAIN: f32 = 2.0;
 
 #[derive(Debug)]
 pub struct Solar {
+    cues: Vec<Cue>,
     palette: &'static Palette,
     width: u16,
     height: u16,
@@ -81,6 +83,7 @@ pub struct Solar {
 impl Solar {
     pub fn new(mut rng: Rng, palette: &'static Palette) -> Self {
         Self {
+            cues: Vec::new(),
             palette,
             width: 0,
             height: 0,
@@ -399,6 +402,9 @@ impl Solar {
 
 impl Scene for Solar {
     fn tick(&mut self, area: Rect) {
+        if !area.is_empty() {
+            self.cues.push(Cue::Solar);
+        }
         let resized = (self.width, self.height) != (area.width, area.height);
         self.width = area.width;
         self.height = area.height;
@@ -406,6 +412,10 @@ impl Scene for Solar {
         if resized {
             self.backdrop = Some(self.backdrop(area.width, area.height));
         }
+    }
+
+    fn drain_cues(&mut self, out: &mut Vec<Cue>) {
+        out.append(&mut self.cues);
     }
 
     fn set_progress(&mut self, progress: f64) -> bool {
