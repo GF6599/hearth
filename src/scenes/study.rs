@@ -20,6 +20,7 @@ use ratatui::style::Color;
 
 use crate::octant::{self, CELL_HEIGHT, Canvas};
 use crate::scene::{Rng, Scene};
+use crate::sound::Cue;
 use crate::theme::Palette;
 
 /// The pixels across and down in each letter of the picture: a cell across
@@ -272,6 +273,7 @@ struct Streak {
 
 #[derive(Debug)]
 pub struct Study {
+    cues: Vec<Cue>,
     palette: &'static Palette,
     rng: Rng,
     ticks: u64,
@@ -339,6 +341,7 @@ fn colours(palette: &Palette) -> [Color; 128] {
 impl Study {
     pub fn new(rng: Rng, palette: &'static Palette) -> Self {
         let mut study = Self {
+            cues: Vec::new(),
             palette,
             rng,
             ticks: 0,
@@ -583,7 +586,10 @@ impl Study {
 }
 
 impl Scene for Study {
-    fn tick(&mut self, _area: Rect) {
+    fn tick(&mut self, area: Rect) {
+        if !area.is_empty() {
+            self.cues.push(Cue::Study);
+        }
         self.ticks += 1;
         if self.ticks.is_multiple_of(TYPING) {
             self.type_on();
@@ -630,6 +636,10 @@ impl Scene for Study {
                 None
             }
         };
+    }
+
+    fn drain_cues(&mut self, out: &mut Vec<Cue>) {
+        out.append(&mut self.cues);
     }
 
     fn set_progress(&mut self, progress: f64) -> bool {

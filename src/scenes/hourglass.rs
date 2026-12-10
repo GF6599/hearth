@@ -11,6 +11,7 @@ use ratatui::style::Color;
 use crate::clock::Clock;
 use crate::octant::{self, CELL_HEIGHT, CELL_WIDTH, Canvas};
 use crate::scene::{Control, Rng, Scene};
+use crate::sound::Cue;
 use crate::theme::Palette;
 
 /// How long each phase of the cycle runs.
@@ -383,6 +384,7 @@ impl Phase {
 
 #[derive(Debug)]
 pub struct Hourglass {
+    cues: Vec<Cue>,
     palette: &'static Palette,
     colours: Colours,
     rng: Rng,
@@ -422,6 +424,7 @@ impl Hourglass {
     pub fn new(rng: Rng, palette: &'static Palette, clock: Clock, lengths: Lengths) -> Self {
         let colours = Colours::of(palette);
         Self {
+            cues: Vec::new(),
             palette,
             colours,
             rng,
@@ -924,6 +927,9 @@ fn fill(canvas: &mut Canvas, (column, row): (i32, i32), rows: Range<i32>, colour
 
 impl Scene for Hourglass {
     fn tick(&mut self, area: Rect) {
+        if !area.is_empty() {
+            self.cues.push(Cue::Hourglass);
+        }
         if (area.width, area.height) != (self.width, self.height) {
             self.width = area.width;
             self.height = area.height;
@@ -944,6 +950,10 @@ impl Scene for Hourglass {
         }
         self.release(glass);
         self.fall(glass);
+    }
+
+    fn drain_cues(&mut self, out: &mut Vec<Cue>) {
+        out.append(&mut self.cues);
     }
 
     fn set_lengths(&mut self, lengths: Lengths) {
