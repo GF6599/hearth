@@ -7,7 +7,7 @@ use clap::Parser;
 
 use crate::app::App;
 use crate::config::{self, Config};
-use crate::corpus::{self, Corpus};
+use crate::corpus::Corpus;
 use crate::scene::SceneKind;
 use crate::weather::{self, LATITUDE, LONGITUDE, Location};
 
@@ -98,11 +98,9 @@ impl Cli {
             return Corpus::from_checkout(Path::new(repo));
         }
         let address = clone_address(repo);
-        let cache = config::xdg_dir("XDG_CACHE_HOME", ".cache")
-            .unwrap_or_else(|| std::env::temp_dir().join("hearth"));
-        if !corpus::cache_path(&address, &cache).join(".git").exists() {
-            eprintln!("hearth: fetching {address} into {}", cache.display());
-        }
+        let cache = config::xdg_dir("XDG_CACHE_HOME", ".cache").ok_or_else(|| {
+            io::Error::other("a remote repository needs an absolute XDG_CACHE_HOME or HOME")
+        })?;
         Corpus::cloned(&address, &cache)
     }
 }

@@ -132,15 +132,25 @@ fn no_home_folder_means_no_config_file() {
     )
     .unwrap();
 
-    let fire = |xdg: Option<&Path>| {
+    fs::create_dir_all(temp.join(".config/hearth")).unwrap();
+    fs::copy(
+        temp.join("hearth/config.toml"),
+        temp.join(".config/hearth/config.toml"),
+    )
+    .unwrap();
+    let fire = |xdg: Option<&Path>, home: Option<&str>| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_hearth"));
         command
             .arg("fire")
+            .current_dir(&temp)
             .env_remove("HOME")
             .env_remove("XDG_CONFIG_HOME")
             .env("TMPDIR", &temp);
         if let Some(xdg) = xdg {
             command.env("XDG_CONFIG_HOME", xdg);
+        }
+        if let Some(home) = home {
+            command.env("HOME", home);
         }
         let output = command.output().unwrap();
         String::from_utf8_lossy(&output.stderr).into_owned()
@@ -148,13 +158,19 @@ fn no_home_folder_means_no_config_file() {
     let refused = "scene must be";
 
     // When:
-    let read = fire(Some(&temp));
-    let unread = fire(None);
+    let read = fire(Some(&temp), None);
+    let unread = [
+        fire(None, None),
+        fire(None, Some("")),
+        fire(Some(Path::new(".")), None),
+    ];
     let _ = fs::remove_dir_all(&temp);
 
     // Then:
     assert!(read.contains(refused), "{read}");
-    assert!(!unread.contains(refused), "{unread}");
+    for message in unread {
+        assert!(!message.contains(refused), "{message}");
+    }
 }
 
 /// Runs `args` in a new pseudo terminal through `script`, so hearth opens
@@ -256,4 +272,129 @@ fn a_bad_location_flag_stops_startup_and_names_the_flag() {
         assert_eq!(code, 2, "{name}: {stderr}");
         assert!(stderr.contains(flag), "{name}: {stderr}");
     }
+}
+
+/// Refuses an empty repository address before starting Git.
+/// Given: a configuration with an empty repository.
+/// When: Hearth starts.
+/// Then: the error identifies the invalid setting and preserves the cached source.
+/// Why it matters: an empty value cannot identify a cached checkout.
+#[test]
+fn an_empty_repository_reports_the_setting() {
+    // Given:
+    let home = config_home("empty-repo", Some("repo = \"\"\n"));
+
+    let checkout = home.join("cache/hearth/offline");
+    fs::create_dir_all(&checkout).unwrap();
+    fs::write(checkout.join("source.rs"), "fn saved() {}").unwrap();
+
+    // When:
+    let output = Command::new(env!("CARGO_BIN_EXE_hearth"))
+        .arg("typing")
+        .env("XDG_CONFIG_HOME", &home)
+        .env("XDG_CACHE_HOME", home.join("cache"))
+        .output()
+        .unwrap();
+
+    // Then:
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("repo must not be empty"));
+    assert_eq!(
+        fs::read_to_string(checkout.join("source.rs")).unwrap(),
+        "fn saved() {}"
+    );
+    fs::remove_dir_all(home).unwrap();
+}
+
+/// Keeps the clone address private when Git cannot fetch a repository.
+/// Given: a file URL with a private marker and no repository.
+/// When: Hearth reports the failed fetch.
+/// Then: the error names the operation and omits the address.
+/// Why it matters: a clone URL can include credentials.
+#[test]
+fn a_failed_fetch_omits_the_address() {
+    // Given:
+    let home = config_home("failed-fetch", None);
+    let address = format!("file://{}/private-address-marker", home.display());
+
+    // When:
+    let output = Command::new(env!("CARGO_BIN_EXE_hearth"))
+        .args(["typing", "--repo", &address])
+        .env("XDG_CONFIG_HOME", &home)
+        .env("XDG_CACHE_HOME", home.join("cache"))
+        .output()
+        .unwrap();
+
+    // Then:
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(message.contains("cannot clone"), "{message}");
+    assert!(!message.contains("private-address-marker"));
+    fs::remove_dir_all(home).unwrap();
+}
+
+/// Opens the same repository from two simultaneous first runs.
+/// Given: one empty cache and a repository with one document.
+/// When: two instances request that repository and the remote then goes offline.
+/// Then: both starts and an offline start read the document-only checkout.
+/// Why it matters: a clone must not publish a partial checkout or remove another instance's work.
+#[test]
+fn concurrent_first_runs_publish_one_usable_checkout() {
+    // Given:
+    let home = config_home("concurrent-fetch", None);
+    let origin = repository("concurrent-origin", &[("README.md", "a document\n")]);
+    let address = format!("file://{}", origin.display());
+    let start = || {
+        Command::new(env!("CARGO_BIN_EXE_hearth"))
+            .args(["typing", "--repo", &address])
+            .env("XDG_CONFIG_HOME", &home)
+            .env("XDG_CACHE_HOME", home.join("cache"))
+            .stderr(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+
+    // When:
+    let children = [start(), start()];
+    let mut outputs = children
+        .map(|child| child.wait_with_output().unwrap())
+        .to_vec();
+    fs::remove_dir_all(origin).unwrap();
+    outputs.push(start().wait_with_output().unwrap());
+
+    // Then:
+    for output in outputs {
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(message.contains("no function"), "{message}");
+    }
+    fs::remove_dir_all(home).unwrap();
+}
+
+/// Requires a user cache base to start a remote clone.
+/// Given: an empty home variable and a relative XDG cache path.
+/// When: the CLI requests a repository.
+/// Then: startup names the missing cache location and leaves the launch folder alone.
+/// Why it matters: a launch folder can be shared by several users.
+#[test]
+fn a_remote_without_a_user_cache_reports_the_missing_location() {
+    // Given:
+    let home = config_home("no-cache-base", None);
+
+    // When:
+    let output = Command::new(env!("CARGO_BIN_EXE_hearth"))
+        .args(["typing", "--repo", "file:///no-such-hearth-remote"])
+        .current_dir(&home)
+        .env("HOME", "")
+        .env("XDG_CONFIG_HOME", &home)
+        .env("XDG_CACHE_HOME", "relative")
+        .output()
+        .unwrap();
+
+    // Then:
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("XDG_CACHE_HOME"));
+    assert!(!home.join("relative").exists());
+    fs::remove_dir_all(home).unwrap();
 }

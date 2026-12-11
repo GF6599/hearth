@@ -939,6 +939,7 @@ dependencies = [
  "rustls-native-certs",
  "rustls-rustcrypto",
  "serde_json",
+ "sha2",
  "syntect",
  "toml_edit",
  "unicode-width",

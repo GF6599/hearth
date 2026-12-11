@@ -94,3 +94,141 @@ fn a_directory_without_a_repository_is_refused() {
     assert!(error.to_string().contains("plain"), "{error}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Keeps two repositories with similar addresses available offline.
+/// Given: two file URLs whose separators differ.
+/// When: Hearth fetches both and their remotes go offline.
+/// Then: each cached checkout returns its own source.
+/// Why it matters: displaying another repository's code breaks the selection.
+#[test]
+fn distinct_origins_remain_distinct_offline() {
+    // Given:
+    let home = scratch("origins");
+    let first = home.join("team").join("sample_code");
+    let second = home.join("team_sample").join("code");
+    let cache = home.join("cache");
+    for (root, name) in [(&first, "first.rs"), (&second, "second.rs")] {
+        fs::create_dir_all(root).unwrap();
+        git(root, &["init", "-q"]);
+        fs::write(root.join(name), "fn sample() {}\n").unwrap();
+        git(root, &["add", name]);
+        git(root, &["commit", "-q", "-m", "source"]);
+    }
+    let origins = [
+        format!("file://{}", first.display()),
+        format!("file://{}", second.display()),
+    ];
+
+    // When:
+    for origin in &origins {
+        Corpus::cloned(origin, &cache).unwrap();
+    }
+    fs::remove_dir_all(first).unwrap();
+    fs::remove_dir_all(second).unwrap();
+
+    // Then:
+    for (origin, name) in origins.iter().zip(["first.rs", "second.rs"]) {
+        let corpus = Corpus::cloned(origin, &cache).unwrap();
+        assert_eq!(corpus.files()[0].path, name);
+        let cached = corpus
+            .history_root()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(
+            !cached.contains("sample"),
+            "repository name appears in cache: {cached}"
+        );
+    }
+    fs::remove_dir_all(home).unwrap();
+}
+
+/// Reads a verified checkout made by earlier versions without network access.
+/// Given: a checkout with its original cache name and origin in git config.
+/// When: only the cached checkout remains.
+/// Then: the matching address still opens its source.
+/// Why it matters: an offline user may have no other copy.
+#[test]
+fn a_matching_cached_origin_opens_offline() {
+    // Given:
+    let cache = scratch("offline");
+    let address = "file:///hearth-offline-fixture/remote.git";
+    let checkout = cache.join("file____hearth-offline-fixture_remote");
+    fs::create_dir(&checkout).unwrap();
+    git(&checkout, &["init", "-q"]);
+    git(&checkout, &["remote", "add", "origin", address]);
+    fs::write(checkout.join("offline.rs"), "fn offline() {}\n").unwrap();
+    git(&checkout, &["add", "offline.rs"]);
+
+    // When:
+    let corpus = Corpus::cloned(address, &cache).unwrap();
+
+    // Then:
+    assert_eq!(corpus.files()[0].path, "offline.rs");
+    fs::remove_dir_all(cache).unwrap();
+}
+
+/// Refuses a cached checkout whose configured origin changed.
+/// Given: a populated cache whose checkout now names another remote.
+/// When: Hearth opens the address it originally fetched.
+/// Then: the operation fails and keeps the existing checkout.
+/// Why it matters: a cache directory name alone cannot establish repository identity.
+#[test]
+fn a_changed_origin_is_refused_without_replacing_the_checkout() {
+    // Given:
+    let source = repo::repository("requested-origin", &[("one.rs", "fn requested() {}\n")]);
+    let cache = scratch("changed-origin");
+    let address = format!("file://{}", source.display());
+    let first = Corpus::cloned(&address, &cache).unwrap();
+    let checkout = first.history_root().unwrap();
+    git(
+        checkout,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "file:///a-different-repository",
+        ],
+    );
+
+    // When:
+    let result = Corpus::cloned(&address, &cache);
+
+    // Then:
+    assert!(result.is_err());
+    assert_eq!(
+        fs::read_to_string(checkout.join("one.rs")).unwrap(),
+        "fn requested() {}\n"
+    );
+    fs::remove_dir_all(cache).unwrap();
+    fs::remove_dir_all(source).unwrap();
+}
+
+/// Reuses a relative local origin after Git records its absolute path.
+/// Given: an existing local repository named relative to the launch folder.
+/// When: the repository is opened again after it goes offline.
+/// Then: the cached checkout still serves its file.
+/// Why it matters: Git expands local paths in its remote configuration.
+#[test]
+fn a_relative_local_origin_stays_available_offline() {
+    // Given:
+    let source = repo::repository("relative-origin", &[("local.rs", "fn local() {}\n")]);
+    let cache = scratch("relative-cache");
+    let mut relative = PathBuf::from(".");
+    for _ in std::env::current_dir().unwrap().ancestors().skip(1) {
+        relative.push("..");
+    }
+    relative.push(source.strip_prefix("/").unwrap());
+    let address = relative.to_str().unwrap();
+    Corpus::cloned(address, &cache).unwrap();
+    fs::remove_dir_all(source).unwrap();
+
+    // When:
+    let cached = Corpus::cloned(address, &cache).unwrap();
+
+    // Then:
+    assert_eq!(cached.files()[0].path, "local.rs");
+    fs::remove_dir_all(cache).unwrap();
+}

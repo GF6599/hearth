@@ -53,13 +53,16 @@ pub fn default_path() -> Option<PathBuf> {
 }
 
 /// The `hearth` folder under the base folder that `variable` names, or
-/// under `fallback` in the home folder. The XDG spec reads an empty
-/// variable as an unset one.
+/// under `fallback` in the home folder. Relative paths would let the
+/// launch directory select the configuration or cache.
 pub fn xdg_dir(variable: &str, fallback: &str) -> Option<PathBuf> {
-    std::env::var_os(variable)
-        .filter(|base| !base.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(fallback)))
+    let absolute = |name: &str| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|base| base.is_absolute())
+    };
+    absolute(variable)
+        .or_else(|| absolute("HOME").map(|home| home.join(fallback)))
         .map(|base| base.join("hearth"))
 }
 

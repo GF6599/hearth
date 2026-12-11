@@ -2,10 +2,18 @@
 //! types, from the crate's own tree, a checkout on disk, or a clone kept in
 //! a cache, and where the river scene reads its history from.
 
+use std::borrow::Cow;
+use std::ffi::OsStr;
+use std::fmt::Write;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use sha2::{Digest, Sha256};
+#[cfg(unix)]
+use std::os::unix::fs::DirBuilderExt;
 
 use unicode_width::UnicodeWidthChar;
 
@@ -119,26 +127,44 @@ impl Corpus {
     /// cached checkout on every call after, so a run with no network still
     /// starts. The clone holds as much history as the river reads.
     pub fn cloned(address: &str, cache: &Path) -> io::Result<Self> {
+        if address.trim().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "repo must not be empty",
+            ));
+        }
         let checkout = cache_path(address, cache);
-        if !checkout.join(".git").exists() {
-            fs::create_dir_all(cache)?;
-            let status = Command::new("git")
-                .args([
-                    "clone",
-                    "--quiet",
-                    "--depth",
-                    &history::DEPTH.to_string(),
-                    "--",
-                    address,
-                ])
-                .arg(&checkout)
-                .status()
-                .map_err(|e| io::Error::new(e.kind(), format!("cannot run git: {e}")))?;
-            if !status.success() {
-                let _ = fs::remove_dir_all(&checkout);
-                return Err(io::Error::other(format!("cannot clone {address}")));
+        if has_origin(&checkout, address)? {
+            return Self::from_checkout(&checkout);
+        }
+        let mut directory = fs::DirBuilder::new();
+        #[cfg(unix)]
+        directory.mode(0o700);
+        directory.recursive(true).create(cache)?;
+
+        // A separate lock keeps its inode across publication of the checkout.
+        let lock = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(checkout.with_extension("lock"))?;
+        lock.lock()?;
+        if !has_origin(&checkout, address)? {
+            if checkout.try_exists()? {
+                return Err(io::Error::other(
+                    "cached checkout does not match the requested repository",
+                ));
+            }
+            if let Some(previous) = address_named_checkout(address, cache)
+                && has_origin(&previous, address)?
+            {
+                fs::rename(previous, &checkout)?;
+            } else {
+                eprintln!("hearth: fetching repository");
+                fetch(address, cache, &checkout)?;
             }
         }
+        drop(lock);
         Self::from_checkout(&checkout)
     }
 
@@ -155,10 +181,30 @@ impl Corpus {
     }
 }
 
-/// Where a clone of `address` lives under the cache: the address with
-/// every character outside `[A-Za-z0-9._-]` replaced, so one address maps
-/// to one directory on every platform.
+/// The complete address identifies a checkout without appearing in its name.
 pub fn cache_path(address: &str, cache: &Path) -> PathBuf {
+    let mut key = String::with_capacity(64);
+    for byte in Sha256::digest(origin_address(address).as_encoded_bytes()) {
+        let _ = write!(key, "{byte:02x}");
+    }
+    cache.join(key)
+}
+
+/// Git stores local clone paths relative to its working directory as absolute paths.
+fn origin_address(address: &str) -> Cow<'_, OsStr> {
+    if !address.contains(':')
+        && Path::new(address).is_relative()
+        && let Ok(here) = std::env::current_dir()
+    {
+        Cow::Owned(here.join(address).into_os_string())
+    } else {
+        Cow::Borrowed(OsStr::new(address))
+    }
+}
+
+/// Earlier releases used the address as a directory name. Only a single
+/// ordinary component can refer to a checkout inside the cache.
+fn address_named_checkout(address: &str, cache: &Path) -> Option<PathBuf> {
     let key: String = address
         .trim_end_matches('/')
         .trim_end_matches(".git")
@@ -171,7 +217,65 @@ pub fn cache_path(address: &str, cache: &Path) -> PathBuf {
             }
         })
         .collect();
-    cache.join(key)
+    (key.len() <= 255 && !matches!(key.as_str(), "" | "." | "..")).then(|| cache.join(key))
+}
+
+fn has_origin(checkout: &Path, address: &str) -> io::Result<bool> {
+    for dir in [checkout.to_owned(), checkout.join(".git")] {
+        match fs::symlink_metadata(dir) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => return Ok(false),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        }
+    }
+    let origin = Command::new("git")
+        .args(["config", "--no-includes", "--file"])
+        .arg(checkout.join(".git/config"))
+        .args(["--null", "--get-all", "remote.origin.url"])
+        .output()?;
+    Ok(origin.status.success()
+        && origin.stdout.strip_suffix(&[0]) == Some(origin_address(address).as_encoded_bytes()))
+}
+
+fn fetch(address: &str, cache: &Path, checkout: &Path) -> io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let stage = loop {
+        let serial = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = cache.join(format!(".fetch-{}-{serial}", std::process::id()));
+        let mut directory = fs::DirBuilder::new();
+        #[cfg(unix)]
+        directory.mode(0o700);
+        match directory.create(&path) {
+            Ok(()) => break path,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    };
+    // Git's diagnostics can include the credentials from the address.
+    let result = Command::new("git")
+        .args([
+            "clone",
+            "--quiet",
+            "--depth",
+            &history::DEPTH.to_string(),
+            "--",
+            address,
+        ])
+        .arg(&stage)
+        .stderr(Stdio::null())
+        .status()
+        .and_then(|status| {
+            if status.success() {
+                fs::rename(&stage, checkout)
+            } else {
+                Err(io::Error::other("cannot clone repository"))
+            }
+        });
+    if result.is_err() {
+        fs::remove_dir_all(stage)?;
+    }
+    result
 }
 
 fn normalised(text: &str) -> String {
