@@ -12,9 +12,9 @@ Set TypingSpeed 40ms
 
 # A fixed seed draws the same frames on every recording.
 Hide
-Type "./target/release/hearth --seed 7"
+Type "./scripts/run-demo.sh"
 Enter
-Sleep 500ms
+Wait+Screen /scenes/
 Show
 
 Sleep 2s
@@ -43,6 +43,8 @@ Sleep 3500ms
 Tab
 # river
 Sleep 3500ms
+Tab
+# weather has no configured location in the demo.
 Tab
 # matrix
 Sleep 2000ms
