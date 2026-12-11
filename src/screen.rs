@@ -2,8 +2,7 @@ use std::io::{self, Stdout, Write, stdout};
 
 use crossterm::cursor::MoveTo;
 use crossterm::style::{
-    Attribute, Color as CrosstermColor, Print, SetAttribute, SetAttributes, SetBackgroundColor,
-    SetForegroundColor,
+    Attribute, Colored, Print, SetAttribute, SetAttributes, SetBackgroundColor, SetForegroundColor,
 };
 use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
 use crossterm::{execute, queue};
@@ -71,6 +70,8 @@ impl<W: Write> Backend for Output<W> {
     where
         I: Iterator<Item = (u16, u16, &'a Cell)>,
     {
+        // Crossterm formats a disabled colour as an empty SGR, which resets text attributes.
+        let colours = !Colored::ansi_color_disabled_memoized();
         let (mut fg, mut bg) = (Color::Reset, Color::Reset);
         let mut modifier = Modifier::empty();
         let mut last: Option<Position> = None;
@@ -91,22 +92,17 @@ impl<W: Write> Backend for Output<W> {
                 modifier = cell.modifier;
                 (fg, bg) = (Color::Reset, Color::Reset);
             }
-            if cell.fg != fg {
+            if colours && cell.fg != fg {
                 queue!(self.0, SetForegroundColor(cell.fg.into_crossterm()))?;
                 fg = cell.fg;
             }
-            if cell.bg != bg {
+            if colours && cell.bg != bg {
                 queue!(self.0, SetBackgroundColor(cell.bg.into_crossterm()))?;
                 bg = cell.bg;
             }
             queue!(self.0, Print(cell.symbol()))?;
         }
-        queue!(
-            self.0,
-            SetForegroundColor(CrosstermColor::Reset),
-            SetBackgroundColor(CrosstermColor::Reset),
-            SetAttribute(Attribute::Reset),
-        )
+        queue!(self.0, SetAttribute(Attribute::Reset))
     }
 
     fn append_lines(&mut self, n: u16) -> io::Result<()> {

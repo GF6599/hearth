@@ -6,6 +6,7 @@ use std::num::NonZeroU16;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crossterm::style::force_color_output;
 use hearth::app::App;
 use hearth::corpus::Corpus;
 use hearth::scene::{ALL, SceneKind};
@@ -84,6 +85,7 @@ fn each_frame_is_one_synchronized_update() {
 }
 
 fn terminal<B: Backend>(backend: B) -> Terminal<B> {
+    force_color_output(true);
     let options = TerminalOptions {
         viewport: Viewport::Fixed(AREA),
     };
