@@ -7,7 +7,7 @@ use ratatui::style::{Color, Style};
 use crate::scene::{self, Rng, Scene};
 use crate::sound::Cue;
 use crate::theme::Palette;
-use crate::weather::{Location, Report, Source, Watch};
+use crate::weather::{Report, Source, Watch};
 
 mod sky;
 
@@ -56,7 +56,7 @@ impl View {
 #[derive(Debug)]
 pub struct Weather {
     palette: &'static Palette,
-    location: Option<Location>,
+    source: Option<Source>,
     /// The reads on their way from a thread that fetches, so the app never
     /// waits on the network.
     reading: Option<Watch>,
@@ -71,16 +71,14 @@ pub struct Weather {
 }
 
 impl Weather {
+    /// Starts watching the forecast on the scene's first visible tick.
     pub fn new(rng: Rng, palette: &'static Palette, source: Option<Source>) -> Self {
-        let location = source.as_ref().map(Source::location);
-        let reading = source.and_then(Source::watch);
-        let failure = (location.is_some() && reading.is_none()).then(|| NO_THREAD.to_string());
         Self {
             palette,
-            location,
-            reading,
+            source,
+            reading: None,
             report: None,
-            failure,
+            failure: None,
             view: View::default(),
             sky: Sky::new(rng, palette),
             cues: Vec::new(),
@@ -112,7 +110,25 @@ impl Weather {
 }
 
 impl Scene for Weather {
-    fn tick(&mut self, _area: Rect) {
+    fn hide(&mut self) {
+        self.reading = None;
+        self.failure = None;
+    }
+
+    fn tick(&mut self, area: Rect) {
+        if area.is_empty() {
+            self.hide();
+            return;
+        }
+        if self.reading.is_none()
+            && self.failure.is_none()
+            && let Some(source) = &self.source
+        {
+            self.reading = source.clone().watch();
+            if self.reading.is_none() {
+                self.failure = Some(NO_THREAD.to_string());
+            }
+        }
         match self.reading.as_ref().and_then(Watch::latest) {
             Some(Ok(report)) => {
                 self.report = Some((report, Instant::now()));
@@ -140,7 +156,7 @@ impl Scene for Weather {
         if area.width == 0 || area.height == 0 {
             return;
         }
-        let Some(location) = self.location else {
+        let Some(location) = self.source.as_ref().map(Source::location) else {
             scene::draw_notice(NO_LOCATION, area, self.palette, buf);
             return;
         };

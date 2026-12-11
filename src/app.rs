@@ -317,7 +317,9 @@ impl App {
         self.redraw |= picking.is_some();
         let focus = self.panes.focus();
         for (index, (pane, inside)) in self.panes.iter_mut().zip(&layout.panes).enumerate() {
-            if Some(index) != picking {
+            if inside.is_empty() {
+                pane.hide();
+            } else if Some(index) != picking {
                 self.redraw |= pane.tick(self.rates[pane.kind.slot()], *inside);
             }
             let heard = index == focus && picking.is_none();
@@ -334,9 +336,13 @@ impl App {
             let (preview, top) = self
                 .with_picker(|picker| (picker.preview_area(inside), picker.first_in_view(inside)));
             self.picker_top = top;
-            if let (Some(scene), Some(preview)) = (&mut self.preview, preview) {
-                advance(&mut **scene, kind, rate, &mut self.preview_credit, preview);
-                scene.drain_cues(&mut self.unheard);
+            if let Some(scene) = &mut self.preview {
+                if let Some(preview) = preview {
+                    advance(&mut **scene, kind, rate, &mut self.preview_credit, preview);
+                    scene.drain_cues(&mut self.unheard);
+                } else {
+                    scene.hide();
+                }
             }
         }
         self.unheard.clear();
@@ -669,6 +675,7 @@ impl App {
     }
 
     pub fn open_picker(&mut self) {
+        self.panes.focused_mut().hide();
         self.mode = Mode::Picking;
         self.build_preview();
     }

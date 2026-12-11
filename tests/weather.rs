@@ -4,12 +4,16 @@ mod pixels;
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use hearth::app::App;
+use hearth::config::Config;
+use hearth::corpus::Corpus;
 use hearth::octant::CELL_HEIGHT;
-use hearth::scene::{Rng, Scene};
+use hearth::scene::{Rng, Scene, SceneKind};
 use hearth::scenes::weather::{CREDIT, NO_LOCATION, READING, View, Weather};
 use hearth::sound::Cue;
 use hearth::theme::{self, Palette};
@@ -391,23 +395,23 @@ fn the_scene_says_it_is_reading_until_the_weather_lands() {
     assert!(shows(&settled(&mut scene), "overcast · 9 °C"));
 }
 
-/// The scene asks again after a failure, and stops asking once it closes.
-/// Given: a server that fails every request, and a scene that retries after
-/// 200 ms.
-/// When: the scene asks twice, then closes while it waits to ask again.
-/// Then: no request reaches the server after the close.
+/// Weather retries while visible and stops when hidden or closed.
+/// Given: a visible scene that retries a failed request after 200 ms.
+/// When: the pane shrinks to no cells, grows, and closes.
+/// Then: requests stop while it is hidden, resume when visible, and stop on close.
 ///
 /// Why it matters: each request sends the user's place to Open-Meteo, so a
 /// scene that is gone must not ask once more.
 #[test]
-fn the_scene_asks_again_after_a_failure_and_stops_once_closed() {
+fn weather_retries_while_visible_and_stops_when_hidden_or_closed() {
     // Given:
     let server = serve("500 Internal Server Error", "<html>");
     let wait = Duration::from_millis(200);
     let source = Source::new(&server.base, oslo()).every(wait, wait);
 
     // When:
-    let scene = Weather::new(seeded(), &theme::ROSE_PINE, Some(source));
+    let mut scene = Weather::new(seeded(), &theme::ROSE_PINE, Some(source));
+    scene.tick(AREA);
     for _ in 0..2 {
         server
             .requests
@@ -415,11 +419,87 @@ fn the_scene_asks_again_after_a_failure_and_stops_once_closed() {
             .unwrap();
     }
     thread::sleep(wait / 2);
-    drop(scene);
+    scene.tick(Rect::default());
 
     // Then:
-    let late = server.requests.recv_timeout(wait * 2);
-    assert!(late.is_err(), "asked after the close: {late:?}");
+    assert_eq!(
+        server.requests.recv_timeout(wait * 2),
+        Err(RecvTimeoutError::Timeout)
+    );
+
+    // And:
+    scene.tick(AREA);
+    server
+        .requests
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
+    drop(scene);
+    assert_eq!(
+        server.requests.recv_timeout(wait * 2),
+        Err(RecvTimeoutError::Timeout)
+    );
+}
+
+/// The split picker reads the forecast only while its weather preview shows.
+/// Given: a river next to a new picker with a configured weather location.
+/// When: the picker gains and loses room, changes selection and closes.
+/// Then: each visible weather preview requests the forecast once.
+/// Why it matters: each unnecessary request sends the location to the provider.
+#[test]
+fn a_weather_preview_only_fetches_while_visible() {
+    // Given:
+    let server = serve("200 OK", &current(0, 7.0, 1.0));
+    let config = Config {
+        location: Some(oslo()),
+        ..Config::default()
+    };
+    let mut app = App::configured(
+        Some(SceneKind::River),
+        7,
+        Arc::new(Corpus::default()),
+        &config,
+    )
+    .reading_weather_from(Box::leak(server.base.into_boxed_str()));
+    let narrow = Rect::new(0, 0, 40, 12);
+    let wide = Rect::new(0, 0, 260, 40);
+    let quiet = || {
+        assert_eq!(
+            server.requests.recv_timeout(Duration::from_millis(400)),
+            Err(RecvTimeoutError::Timeout)
+        );
+    };
+    let forecast = || {
+        let request = server
+            .requests
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        assert!(request.starts_with("GET /v1/forecast?"), "{request}");
+        quiet();
+    };
+
+    // When:
+    app.split_beside();
+    app.tick(narrow);
+
+    // Then:
+    quiet();
+    for _ in 0..2 {
+        app.tick(wide);
+        forecast();
+        app.tick(narrow);
+        quiet();
+    }
+
+    // And:
+    app.select_next();
+    app.tick(wide);
+    quiet();
+    app.select_previous();
+    app.tick(wide);
+    forecast();
+    app.cancel_picker();
+    app.tick(wide);
+    quiet();
 }
 
 /// Without a location, the scene says how to give one.
