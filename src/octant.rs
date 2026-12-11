@@ -674,38 +674,50 @@ impl Canvas {
     /// Draws each cell into `buf` from the top left of `area`. Cells past
     /// the area are not drawn.
     pub fn render(&self, area: Rect, buf: &mut Buffer) {
-        let mut cache = Labs::new();
-        for row in 0..self.rows.min(area.height) {
-            for column in 0..self.columns.min(area.width) {
-                let (left, top) = (
-                    usize::from(column) * CELL_WIDTH,
-                    usize::from(row) * CELL_HEIGHT,
-                );
-                let pixels = std::array::from_fn(|pixel| {
-                    let (x, y) = (left + pixel % CELL_WIDTH, top + pixel / CELL_WIDTH);
-                    self.pixels[y * self.width() + x]
-                });
-                let place = Position::new(area.x + column, area.y + row);
-                let (glyph, fore, back) = SHOWN.with_borrow_mut(|shown| {
-                    let kept = shown.at(place);
-                    match kept {
-                        Some(drawn) if drawn.pixels == pixels && drawn.base == self.base => {
-                            drawn.cell
-                        }
-                        _ => {
-                            let cell = cell(pixels, self.base, &mut cache);
-                            *kept = Some(Drawn {
-                                pixels,
-                                base: self.base,
-                                cell,
-                            });
-                            cell
-                        }
-                    }
-                });
-                buf[place].set_char(glyph).set_fg(fore).set_bg(back);
-            }
+        let rows = self.rows.min(area.height);
+        let columns = self.columns.min(area.width);
+        if rows == 0 || columns == 0 {
+            return;
         }
+        SHOWN.with_borrow_mut(|shown| {
+            shown.reserve(
+                usize::from(area.x) + usize::from(columns),
+                usize::from(area.y) + usize::from(rows),
+            );
+            let mut cache = Labs::new();
+            for row in 0..rows {
+                for column in 0..columns {
+                    let (left, top) = (
+                        usize::from(column) * CELL_WIDTH,
+                        usize::from(row) * CELL_HEIGHT,
+                    );
+                    let pixels = std::array::from_fn(|pixel| {
+                        let (x, y) = (left + pixel % CELL_WIDTH, top + pixel / CELL_WIDTH);
+                        self.pixels[y * self.width() + x]
+                    });
+                    let place = Position::new(area.x + column, area.y + row);
+                    let (glyph, fore, back) = {
+                        let kept = &mut shown.drawn
+                            [usize::from(place.y) * shown.width + usize::from(place.x)];
+                        match kept {
+                            Some(drawn) if drawn.pixels == pixels && drawn.base == self.base => {
+                                drawn.cell
+                            }
+                            _ => {
+                                let cell = cell(pixels, self.base, &mut cache);
+                                *kept = Some(Drawn {
+                                    pixels,
+                                    base: self.base,
+                                    cell,
+                                });
+                                cell
+                            }
+                        }
+                    };
+                    buf[place].set_char(glyph).set_fg(fore).set_bg(back);
+                }
+            }
+        });
     }
 }
 
@@ -732,19 +744,17 @@ struct Drawn {
 }
 
 impl Shown {
-    /// The cell kept for `place`. A place past the screen kept so far
-    /// grows it, as when the terminal grows, and keeps every cell.
-    fn at(&mut self, place: Position) -> &mut Option<Drawn> {
-        let (x, y) = (usize::from(place.x), usize::from(place.y));
-        if x >= self.width || y >= self.height {
-            let (width, height) = (self.width.max(x + 1), self.height.max(y + 1));
-            let mut drawn = vec![None; width * height];
-            for row in 0..self.height {
-                drawn[row * width..row * width + self.width]
-                    .copy_from_slice(&self.drawn[row * self.width..(row + 1) * self.width]);
-            }
-            (self.width, self.height, self.drawn) = (width, height, drawn);
+    fn reserve(&mut self, width: usize, height: usize) {
+        let width = self.width.max(width);
+        let height = self.height.max(height);
+        if width == self.width && height == self.height {
+            return;
         }
-        &mut self.drawn[y * self.width + x]
+        let mut drawn = vec![None; width * height];
+        for row in 0..self.height {
+            drawn[row * width..row * width + self.width]
+                .copy_from_slice(&self.drawn[row * self.width..(row + 1) * self.width]);
+        }
+        (self.width, self.height, self.drawn) = (width, height, drawn);
     }
 }
