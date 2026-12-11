@@ -29,9 +29,10 @@ ignore = [
 ]
 
 [bans]
-# A warning and not a denial: clap_derive has moved to syn 3 while the other
-# derive macros still use syn 2, and kasuari holds an older hashbrown than
-# the rest of ratatui. Make it "deny" when the graph holds one of each again.
+# ratatui and its layout library kasuari need different hashbrown versions.
+# clap_derive and curve25519-dalek-derive need different syn versions.
+# cpal's Android dependencies ndk and jni use different jni-sys and
+# thiserror versions. Each thiserror version needs its matching derive crate.
 multiple-versions = "warn"
 
 [sources]
