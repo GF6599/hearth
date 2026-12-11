@@ -4,7 +4,9 @@
 
 use std::fs;
 use std::io::{self, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
 
@@ -256,67 +258,74 @@ impl Config {
 /// Sets one speed in the file and keeps everything else in it, comments
 /// and key order included. A missing file or folder is created.
 pub fn save_speed(path: &Path, scene: SceneKind, speed: Value) -> io::Result<()> {
-    let mut document = read_document(path)?;
-    let table = table(&mut document, "speed")?;
-    set_in_place(table, scene.name(), speed);
-    replace(path, &document.to_string())
+    update_document(path, |document| {
+        let table = table(document, "speed")?;
+        set_in_place(table, scene.name(), speed);
+        Ok(())
+    })
 }
 
 /// Sets the theme by its name in `theme::THEMES`, the same way.
 pub fn save_theme(path: &Path, name: &str) -> io::Result<()> {
-    let mut document = read_document(path)?;
-    set_in_place(document.as_table_mut(), "theme", Value::from(name));
-    replace(path, &document.to_string())
+    update_document(path, |document| {
+        set_in_place(document.as_table_mut(), "theme", Value::from(name));
+        Ok(())
+    })
 }
 
 /// Sets whether hearth plays sound, the same way.
 pub fn save_sound(path: &Path, on: bool) -> io::Result<()> {
-    let mut document = read_document(path)?;
-    set_in_place(document.as_table_mut(), "sound", Value::from(on));
-    replace(path, &document.to_string())
+    update_document(path, |document| {
+        set_in_place(document.as_table_mut(), "sound", Value::from(on));
+        Ok(())
+    })
 }
 
 /// Sets the volume, the same way.
 pub fn save_volume(path: &Path, volume: Volume) -> io::Result<()> {
-    let mut document = read_document(path)?;
-    set_in_place(
-        document.as_table_mut(),
-        "volume",
-        Value::from(i64::from(volume.percent())),
-    );
-    replace(path, &document.to_string())
+    update_document(path, |document| {
+        set_in_place(
+            document.as_table_mut(),
+            "volume",
+            Value::from(i64::from(volume.percent())),
+        );
+        Ok(())
+    })
 }
 
 /// Sets the view of the weather scene, the same way.
 pub fn save_view(path: &Path, view: View) -> io::Result<()> {
-    let mut document = read_document(path)?;
-    let table = table(&mut document, "weather")?;
-    set_in_place(table, "view", Value::from(view.name()));
-    replace(path, &document.to_string())
+    update_document(path, |document| {
+        let table = table(document, "weather")?;
+        set_in_place(table, "view", Value::from(view.name()));
+        Ok(())
+    })
 }
 
 /// Sets the place of the weather, the same way.
 pub fn save_location(path: &Path, location: Location) -> io::Result<()> {
-    let mut document = read_document(path)?;
-    let table = table(&mut document, "weather")?;
-    set_in_place(table, "latitude", Value::from(location.latitude()));
-    set_in_place(table, "longitude", Value::from(location.longitude()));
-    replace(path, &document.to_string())
+    update_document(path, |document| {
+        let table = table(document, "weather")?;
+        set_in_place(table, "latitude", Value::from(location.latitude()));
+        set_in_place(table, "longitude", Value::from(location.longitude()));
+        Ok(())
+    })
 }
 
 /// Sets the three hourglass lengths in whole minutes, the same way.
 pub fn save_lengths(path: &Path, lengths: Lengths) -> io::Result<()> {
-    let mut document = read_document(path)?;
-    let table = table(&mut document, "hourglass")?;
-    for (key, length) in [
-        ("work", lengths.work),
-        ("break", lengths.r#break),
-        ("long_break", lengths.long_break),
-    ] {
-        let minutes = i64::try_from(length.as_secs() / 60).unwrap_or(i64::MAX);
-        set_in_place(table, key, Value::from(minutes));
-    }
-    replace(path, &document.to_string())
+    update_document(path, |document| {
+        let table = table(document, "hourglass")?;
+        for (key, length) in [
+            ("work", lengths.work),
+            ("break", lengths.r#break),
+            ("long_break", lengths.long_break),
+        ] {
+            let minutes = i64::try_from(length.as_secs() / 60).unwrap_or(i64::MAX);
+            set_in_place(table, key, Value::from(minutes));
+        }
+        Ok(())
+    })
 }
 
 fn table<'a>(document: &'a mut DocumentMut, name: &str) -> io::Result<&'a mut dyn TableLike> {
@@ -353,36 +362,87 @@ fn set_in_place(table: &mut dyn TableLike, key: &str, mut value: Value) {
     }
 }
 
-/// The new text goes to a file beside the old one, reaches the disk, and is
-/// renamed over it. A rename within one folder is atomic, so a crash leaves
-/// the old file or the new one and never half of either.
-fn replace(path: &Path, text: &str) -> io::Result<()> {
-    // A symlinked file is saved through its link, because a rename over the
-    // link would put a plain file in its place.
-    let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let folder = path.parent().unwrap_or_else(|| Path::new("."));
+/// The directory lock survives replacement of the config file and covers
+/// saves through symlinks to the same target.
+fn update_document(
+    path: &Path,
+    edit: impl FnOnce(&mut DocumentMut) -> io::Result<()>,
+) -> io::Result<()> {
+    let path = match fs::canonicalize(path) {
+        Ok(target) => target,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink()) {
+                return Err(error);
+            }
+            path.to_path_buf()
+        }
+        Err(error) => return Err(error),
+    };
+    let folder = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(folder)?;
-    let temp = folder.join(format!(".config.toml.{}.tmp", std::process::id()));
-    // A crash between the open and the rename leaves a temp file, and a
-    // process id comes back after a reboot. `remove_file` takes a symlink
-    // away and not its target. `create_new` then refuses any file put there
-    // since, a symlink included, so a link cannot send the write elsewhere.
-    match fs::remove_file(&temp) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
+    let directory = fs::File::open(folder)?;
+    directory.lock()?;
+    let mut document = read_document(&path)?;
+    edit(&mut document)?;
+    let stage = tempfile::Builder::new()
+        .prefix(".hearth-save-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(folder)
+        .map_err(|error| io::Error::from(error.kind()))?;
+    // macOS can grant access through inherited ACLs even on a 0700 directory.
+    #[cfg(target_os = "macos")]
+    if !Command::new("/bin/chmod")
+        .arg("-N")
+        .arg(stage.path())
+        .output()?
+        .status
+        .success()
+    {
+        return Err(io::Error::other(
+            "cannot make the staging directory private",
+        ));
     }
+    let temp = stage.path().join("config.toml");
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
+        .mode(0o600)
         .open(&temp)?;
-    let written = file
-        .write_all(text.as_bytes())
-        .and_then(|()| file.sync_all())
-        .and_then(|()| fs::rename(&temp, &path));
-    if written.is_err() {
-        let _ = fs::remove_file(&temp);
+    let original = match fs::metadata(&path) {
+        Ok(metadata) => {
+            // Native cp preserves access control lists as well as Unix mode bits.
+            let copied = Command::new("/bin/cp")
+                .arg("-p")
+                .arg(&path)
+                .arg(&temp)
+                .output()?;
+            if !copied.status.success() {
+                return Err(io::Error::other(
+                    "cannot preserve config access permissions",
+                ));
+            }
+            Some(metadata)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    // The descriptor stays writable even when the copied mode is read-only.
+    file.set_len(0)?;
+    file.write_all(document.to_string().as_bytes())?;
+    if let Some(original) = original {
+        let copied = fs::metadata(&temp)?;
+        let access = |metadata: &fs::Metadata| (metadata.uid(), metadata.gid(), metadata.mode());
+        if copied.ino() != file.metadata()?.ino() || access(&original) != access(&copied) {
+            return Err(io::Error::other(
+                "cannot preserve config ownership and mode",
+            ));
+        }
     }
-    written
+    file.sync_all()?;
+    fs::rename(temp, path)
 }
 
 fn scene_names() -> String {
