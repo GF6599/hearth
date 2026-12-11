@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::thread;
 use std::time::Duration;
 
@@ -263,7 +263,7 @@ impl Source {
             .name("weather".into())
             .spawn(move || {
                 let agent = agent();
-                loop {
+                while stopped.try_recv() == Err(TryRecvError::Empty) {
                     let read = self.fetch(&agent);
                     let wait = if read.is_ok() {
                         self.refresh

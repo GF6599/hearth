@@ -4,6 +4,7 @@ use std::sync::Arc;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
 use crate::config::{self, Background, Config};
@@ -316,7 +317,9 @@ impl App {
         self.redraw |= picking.is_some();
         let focus = self.panes.focus();
         for (index, (pane, inside)) in self.panes.iter_mut().zip(&layout.panes).enumerate() {
-            if Some(index) != picking {
+            if inside.is_empty() {
+                pane.hide();
+            } else if Some(index) != picking {
                 self.redraw |= pane.tick(self.rates[pane.kind.slot()], *inside);
             }
             let heard = index == focus && picking.is_none();
@@ -333,9 +336,13 @@ impl App {
             let (preview, top) = self
                 .with_picker(|picker| (picker.preview_area(inside), picker.first_in_view(inside)));
             self.picker_top = top;
-            if let (Some(scene), Some(preview)) = (&mut self.preview, preview) {
-                advance(&mut **scene, kind, rate, &mut self.preview_credit, preview);
-                scene.drain_cues(&mut self.unheard);
+            if let Some(scene) = &mut self.preview {
+                if let Some(preview) = preview {
+                    advance(&mut **scene, kind, rate, &mut self.preview_credit, preview);
+                    scene.drain_cues(&mut self.unheard);
+                } else {
+                    scene.hide();
+                }
             }
         }
         self.unheard.clear();
@@ -409,7 +416,7 @@ impl App {
         if self.panes.is_split() {
             pane::render_focus(focused, self.palette(), buf);
         }
-        if picking.is_none() && self.notice > 0 {
+        if self.notice > 0 {
             self.render_notice(focused, buf);
         }
         if let Some(editor) = &self.lengths {
@@ -440,10 +447,10 @@ impl App {
         if let Some(reason) = &self.unsaved {
             notice = format!("{notice}, not saved: {reason}");
         }
-        let width = u16::try_from(notice.chars().count()).unwrap_or(u16::MAX);
-        let x = area.right() - width.min(area.width);
         let style = Style::default().fg(self.palette().subtle);
-        buf.set_stringn(x, area.y, notice, usize::from(area.width), style);
+        Line::from(Span::styled(notice, style))
+            .right_aligned()
+            .render(area, buf);
     }
 
     fn speed_label(&self, kind: SceneKind) -> String {
@@ -668,6 +675,7 @@ impl App {
     }
 
     pub fn open_picker(&mut self) {
+        self.panes.focused_mut().hide();
         self.mode = Mode::Picking;
         self.build_preview();
     }

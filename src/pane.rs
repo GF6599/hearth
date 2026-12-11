@@ -399,6 +399,10 @@ impl Pane {
         advance(&mut *self.scene, self.kind, rate, &mut self.credit, area)
     }
 
+    pub fn hide(&mut self) {
+        self.scene.hide();
+    }
+
     pub fn drain_cues(&mut self, out: &mut Vec<Cue>) {
         self.scene.drain_cues(out);
     }

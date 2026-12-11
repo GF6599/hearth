@@ -178,6 +178,9 @@ pub trait Scene {
 
     fn render(&self, area: Rect, buf: &mut Buffer);
 
+    /// Stops work that only serves a visible scene, such as forecast requests.
+    fn hide(&mut self) {}
+
     /// Only the typing scene counts its speed in keystrokes per second. The
     /// others run at a `Rate` that `App` applies, so they ignore this.
     fn set_speed(&mut self, _speed: Speed) {}

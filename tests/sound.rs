@@ -993,18 +993,20 @@ fn a_sound_that_is_not_true_or_false_stops_startup() {
 /// fault in hearth.
 #[test]
 fn the_notice_says_why_there_is_no_sound() {
-    // Given:
-    let mut app = App::new(SceneKind::Fire, 7, Arc::new(Corpus::embedded()));
+    for scene in [Some(SceneKind::Fire), None] {
+        // Given:
+        let mut app = App::configured(scene, 7, Arc::new(Corpus::embedded()), &Config::default());
 
-    // When:
-    app.without_sound("no output device");
+        // When:
+        app.without_sound("no output device");
 
-    // Then:
-    assert!(
-        header(&app).contains("no sound: no output device"),
-        "{}",
-        header(&app)
-    );
+        // Then:
+        assert!(
+            header(&app).contains("no sound: no output device"),
+            "{}",
+            header(&app)
+        );
+    }
 }
 
 /// Given: hearth with sound off, on a machine where no sound can play.
