@@ -11,6 +11,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
+#[cfg(target_os = "macos")]
+use std::{os::unix::fs::MetadataExt, process::Command};
 
 use clap::Parser;
 use hearth::app::App;
@@ -1077,5 +1079,91 @@ fn a_weather_with_no_place_asks_for_one_and_saves_it() {
         shows(&app, area, "› latitude 59.91"),
         "{:#?}",
         rows_of(&app, area)
+    );
+}
+
+/// Two settings saved at the same time survive with the file's original access mode.
+/// Given: a private config shared by two Hearth sessions.
+/// When: each saves a different setting at the same time.
+/// Then: a fresh load sees both settings and the file stays private.
+/// Why it matters: replacing a config can discard another session's edit or expose its contents.
+#[test]
+fn concurrent_saves_keep_both_settings_and_the_file_mode() {
+    // Given:
+    let path = config_file("shared", Some(&"# settings\n".repeat(4000)));
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let start = std::sync::Barrier::new(2);
+
+    // When:
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            start.wait();
+            hearth::config::save_theme(&path, "dracula").unwrap();
+        });
+        start.wait();
+        hearth::config::save_sound(&path, false).unwrap();
+    });
+
+    // Then:
+    let saved = Config::load(&path).unwrap();
+    assert_eq!(saved.theme, theme::position("dracula"));
+    assert_eq!(saved.sound, Some(false));
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}
+
+/// macOS access rules survive a preference save.
+/// Given: a config with an explicit access rule.
+/// When: the theme changes.
+/// Then: the replacement has the same access rule, owner, and group.
+/// Why it matters: the config can hold a private repository and the user's location.
+#[cfg(target_os = "macos")]
+#[test]
+fn saving_preserves_the_macos_access_rules() {
+    // Given:
+    let path = config_file("access-rules", Some("sound = false\n"));
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+    assert!(
+        Command::new("/bin/chmod")
+            .args(["+a", "group:everyone deny execute"])
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let acl = || {
+        let out = Command::new("/bin/ls")
+            .arg("-len")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .lines()
+            .skip(1)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let before = acl();
+    assert!(before.contains("deny execute"), "{before}");
+    let previous = fs::metadata(&path).unwrap();
+
+    // When:
+    hearth::config::save_theme(&path, "dracula").unwrap();
+
+    // Then:
+    assert_eq!(acl(), before);
+    let current = fs::metadata(&path).unwrap();
+    assert_eq!(
+        Config::load(&path).unwrap().theme,
+        theme::position("dracula")
+    );
+    assert_eq!(current.mode(), previous.mode());
+    assert_eq!(
+        (current.uid(), current.gid()),
+        (previous.uid(), previous.gid())
     );
 }

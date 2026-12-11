@@ -7,6 +7,7 @@ license = "MIT"
 description = "A terminal screensaver with a picker of scenes"
 
 [dependencies]
+tempfile = { version = "=3.27.0", default-features = false }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 crossterm = "0.29"
 clap = { version = "4.6.6", features = ["derive"] }
