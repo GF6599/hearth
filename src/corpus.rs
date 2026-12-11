@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::fmt::Write;
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -95,6 +95,7 @@ impl Corpus {
                 root.display()
             )));
         }
+        let directory = fs::File::open(root)?;
         let mut files = Vec::new();
         for path in listing.stdout.split(|&byte| byte == 0) {
             let Ok(path) = std::str::from_utf8(path) else {
@@ -103,17 +104,23 @@ impl Corpus {
             if path.is_empty() {
                 continue;
             }
-            let file = root.join(path);
-            let Ok(meta) = fs::symlink_metadata(&file) else {
+            let Ok(file) = crate::source_file::open(&directory, Path::new(path)) else {
+                continue;
+            };
+            let Ok(meta) = file.metadata() else {
                 continue;
             };
             if !meta.is_file() || meta.len() > SIZE_CAP as u64 {
                 continue;
             }
-            let Ok(bytes) = fs::read(&file) else {
-                continue;
-            };
-            if bytes.contains(&0) {
+            let mut bytes = Vec::new();
+            if file
+                .take(SIZE_CAP as u64 + 1)
+                .read_to_end(&mut bytes)
+                .is_err()
+                || bytes.len() > SIZE_CAP
+                || bytes.contains(&0)
+            {
                 continue;
             }
             if let Ok(text) = String::from_utf8(bytes) {

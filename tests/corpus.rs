@@ -40,6 +40,13 @@ fn repository(name: &str) -> PathBuf {
 fn a_checkout_yields_its_tracked_text_files_only() {
     // Given:
     let repo = repository("checkout");
+    let module = repo.join("module");
+    let moved = repo.join("moved");
+    fs::create_dir(&module).unwrap();
+    fs::write(module.join("nested.rs"), "fn nested() {}").unwrap();
+    git(&repo, &["add", "module"]);
+    fs::rename(&module, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &module).unwrap();
 
     // When:
     let corpus = Corpus::from_checkout(&repo).unwrap();

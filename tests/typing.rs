@@ -506,6 +506,16 @@ fn a_snippet_runs_to_the_line_that_closes_the_function() {
     let cases = [
         (
             "a.rs",
+            "fn add() -> u32\n{\n    1 + 1\n}\n",
+            "fn add() -> u32\n{\n    1 + 1\n}",
+        ),
+        (
+            "a.rs",
+            "fn add(\n    a: u32,\n) -> u32\n{ // body\n    a + 1\n}\n",
+            "fn add(\n    a: u32,\n) -> u32\n{ // body\n    a + 1\n}",
+        ),
+        (
+            "a.rs",
             "fn add(\n    a: u32,\n) -> u32 {\n    a + 1\n}\n",
             "fn add(\n    a: u32,\n) -> u32 {\n    a + 1\n}",
         ),

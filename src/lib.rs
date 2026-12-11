@@ -52,6 +52,7 @@ pub mod scenes;
 pub mod screen;
 pub mod snippet;
 pub mod sound;
+mod source_file;
 pub mod splitmix;
 pub mod theme;
 pub mod tree;

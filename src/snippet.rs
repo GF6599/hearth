@@ -63,13 +63,21 @@ fn end(lines: &[&str], start: usize) -> usize {
             last = index;
             continue;
         }
+        let follows_signature = last == start || lines[last].trim_start().starts_with(')');
+        if trimmed.starts_with('{')
+            && follows_signature
+            && !lines[last].trim_end().ends_with([':', '}'])
+        {
+            last = index;
+            continue;
+        }
         let closes = trimmed.starts_with(['}', ')', ']'])
             || trimmed.split_whitespace().next() == Some("end");
         if !closes {
             break;
         }
         last = index;
-        if !trimmed.ends_with(['{', '(', '[', ':']) {
+        if !trimmed.starts_with(')') && !trimmed.ends_with(['{', '(', '[', ':']) {
             break;
         }
     }

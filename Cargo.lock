@@ -942,6 +942,7 @@ dependencies = [
  "rand",
  "rand_chacha",
  "ratatui",
+ "rustix",
  "rustls-native-certs",
  "rustls-rustcrypto",
  "serde_json",
