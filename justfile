@@ -89,15 +89,16 @@ deny:
 check: lint test deny
     cargo fmt --all -- --check
 
-# Build the release binary, sign it ad hoc, and copy it to dist/
+# Build the release binary in dist/, with an ad hoc signature on macOS
 [group('deploy')]
 build:
     cargo build --locked --release
     mkdir -p dist
     cp target/release/hearth dist/
-    codesign --force --sign - dist/hearth
+    if [[ "{{os()}}" == macos ]]; then codesign --force --sign - dist/hearth; fi
 
 # Install the dist binary to ~/self-made-bin/
 [group('deploy')]
 ship: build
-    cp dist/hearth ~/self-made-bin/
+    mkdir -p ~/self-made-bin
+    install -m 755 dist/hearth ~/self-made-bin/hearth
