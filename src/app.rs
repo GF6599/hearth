@@ -4,6 +4,7 @@ use std::sync::Arc;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
 use crate::config::{self, Background, Config};
@@ -409,7 +410,7 @@ impl App {
         if self.panes.is_split() {
             pane::render_focus(focused, self.palette(), buf);
         }
-        if picking.is_none() && self.notice > 0 {
+        if self.notice > 0 {
             self.render_notice(focused, buf);
         }
         if let Some(editor) = &self.lengths {
@@ -440,10 +441,10 @@ impl App {
         if let Some(reason) = &self.unsaved {
             notice = format!("{notice}, not saved: {reason}");
         }
-        let width = u16::try_from(notice.chars().count()).unwrap_or(u16::MAX);
-        let x = area.right() - width.min(area.width);
         let style = Style::default().fg(self.palette().subtle);
-        buf.set_stringn(x, area.y, notice, usize::from(area.width), style);
+        Line::from(Span::styled(notice, style))
+            .right_aligned()
+            .render(area, buf);
     }
 
     fn speed_label(&self, kind: SceneKind) -> String {

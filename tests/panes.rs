@@ -646,3 +646,27 @@ fn a_new_typing_speed_reaches_every_typing_pane() {
     faster.render(LEFT, &mut expected);
     assert_same_inside(&frame(&app), &expected, LEFT, "left typing");
 }
+
+/// A one-row terminal shows the rule even while the bottom pane has a notice.
+/// Given: two stacked scenes with a sound notice in the lower pane.
+/// When: the terminal shrinks to one row.
+/// Then: its only row holds the split rule.
+/// Why it matters: a write below the last row would terminate Hearth on resize.
+#[test]
+fn a_notice_in_an_empty_pane_leaves_the_rule_intact() {
+    // Given:
+    let mut app = fire();
+    send_keys(
+        &mut app,
+        &[KeyCode::Char('s'), KeyCode::Enter, KeyCode::Char('m')],
+    );
+
+    // When:
+    let area = Rect::new(0, 0, 40, 1);
+    app.frame(area);
+    let mut shown = Buffer::empty(area);
+    app.render(area, &mut shown);
+
+    // Then:
+    assert_rule(&shown, area, "─");
+}

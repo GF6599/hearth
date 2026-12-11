@@ -542,7 +542,7 @@ fn t_saves_the_theme_and_keeps_the_comments() {
 }
 
 /// Given: a file in a folder hearth may not write to.
-/// When: `t` is pressed.
+/// When: `t` is pressed in a scene and in the picker.
 /// Then: the notice names the new theme and says it was not saved, and the
 /// file is as it was.
 ///
@@ -555,17 +555,20 @@ fn a_failed_theme_save_shows_in_the_notice() {
     let folder = path.parent().unwrap().to_path_buf();
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
     let config = Config::load(&path).unwrap();
-    let mut app = app(&["hearth", "fire"], &config).saving_to(path.clone());
-
     // When:
-    app.next_theme();
+    let shown = [&["hearth", "fire"][..], &["hearth"]].map(|args| {
+        let mut app = app(args, &config).saving_to(path.clone());
+        app.next_theme();
+        header(&app)
+    });
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
 
     // Then:
-    let shown = header(&app);
-    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
     let (next, _) = theme::THEMES[1];
-    assert!(shown.contains(next), "{shown}");
-    assert!(shown.contains("not saved"), "{shown}");
+    for row in shown {
+        assert!(row.contains(next), "{row}");
+        assert!(row.contains("not saved"), "{row}");
+    }
     assert_eq!(fs::read_to_string(&path).unwrap(), "[speed]\nfire = 2.0\n");
 }
 
