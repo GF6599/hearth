@@ -182,7 +182,7 @@ impl Corpus {
 }
 
 /// The complete address identifies a checkout without appearing in its name.
-pub fn cache_path(address: &str, cache: &Path) -> PathBuf {
+fn cache_path(address: &str, cache: &Path) -> PathBuf {
     let mut key = String::with_capacity(64);
     for byte in Sha256::digest(origin_address(address).as_encoded_bytes()) {
         let _ = write!(key, "{byte:02x}");
