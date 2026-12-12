@@ -362,6 +362,12 @@ fn set_in_place(table: &mut dyn TableLike, key: &str, mut value: Value) {
     }
 }
 
+/// Some Linux systems, NixOS among them, have no `/bin/cp`.
+#[cfg(target_os = "macos")]
+const CP: &str = "/bin/cp";
+#[cfg(not(target_os = "macos"))]
+const CP: &str = "cp";
+
 /// The directory lock survives replacement of the config file and covers
 /// saves through symlinks to the same target.
 fn update_document(
@@ -414,11 +420,7 @@ fn update_document(
     let original = match fs::metadata(&path) {
         Ok(metadata) => {
             // Native cp preserves access control lists as well as Unix mode bits.
-            let copied = Command::new("/bin/cp")
-                .arg("-p")
-                .arg(&path)
-                .arg(&temp)
-                .output()?;
+            let copied = Command::new(CP).arg("-p").arg(&path).arg(&temp).output()?;
             if !copied.status.success() {
                 return Err(io::Error::other(
                     "cannot preserve config access permissions",
