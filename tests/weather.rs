@@ -443,7 +443,7 @@ fn weather_retries_while_visible_and_stops_when_hidden_or_closed() {
 /// The split picker reads the forecast only while its weather preview shows.
 /// Given: a river next to a new picker with a configured weather location.
 /// When: the picker gains and loses room, changes selection and closes.
-/// Then: each visible weather preview requests the forecast once.
+/// Then: a preview asks when it first shows, and a re-shown one keeps its fresh report.
 /// Why it matters: each unnecessary request sends the location to the provider.
 #[test]
 fn a_weather_preview_only_fetches_while_visible() {
@@ -483,12 +483,13 @@ fn a_weather_preview_only_fetches_while_visible() {
 
     // Then:
     quiet();
-    for _ in 0..2 {
-        app.tick(wide);
-        forecast();
-        app.tick(narrow);
-        quiet();
-    }
+    app.tick(wide);
+    forecast();
+    app.tick(wide);
+    app.tick(narrow);
+    quiet();
+    app.tick(wide);
+    quiet();
 
     // And:
     app.select_next();
@@ -500,6 +501,41 @@ fn a_weather_preview_only_fetches_while_visible() {
     app.cancel_picker();
     app.tick(wide);
     quiet();
+}
+
+/// A re-shown weather scene waits for its report to fall due, then asks.
+/// Given: a scene with a good report and a refresh of 400 ms.
+/// When: the pane hides and shows again at once.
+/// Then: no request goes out before the report is due, and one goes out after.
+///
+/// Why it matters: each request sends the user's place to Open-Meteo, and a
+/// report seconds old needs no new one.
+#[test]
+fn a_reshown_weather_scene_waits_for_its_report_to_fall_due() {
+    // Given:
+    let server = serve("200 OK", &current(0, 4.2, 5.0));
+    let refresh = Duration::from_millis(400);
+    let source = Source::new(&server.base, oslo()).every(refresh, refresh);
+    let mut scene = Weather::new(seeded(), &theme::ROSE_PINE, Some(source));
+    ticked_until(&mut scene, "clear sky");
+    server
+        .requests
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
+
+    // When:
+    scene.tick(Rect::default());
+    scene.tick(AREA);
+
+    // Then:
+    assert_eq!(
+        server.requests.recv_timeout(refresh / 2),
+        Err(RecvTimeoutError::Timeout)
+    );
+    server
+        .requests
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
 }
 
 /// Without a location, the scene says how to give one.
