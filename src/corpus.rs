@@ -273,7 +273,8 @@ fn fetch(address: &str, cache: &Path, checkout: &Path) -> io::Result<()> {
             }
         });
     if result.is_err() {
-        fs::remove_dir_all(stage)?;
+        // A leftover stage costs disk space only. The clone error says what went wrong.
+        let _ = fs::remove_dir_all(stage);
     }
     result
 }
