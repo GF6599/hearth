@@ -124,7 +124,9 @@ impl Scene for Weather {
             && self.failure.is_none()
             && let Some(source) = &self.source
         {
-            self.reading = source.clone().watch();
+            self.reading = source
+                .clone()
+                .watch(self.report.as_ref().map(|(_, at)| *at));
             if self.reading.is_none() {
                 self.failure = Some(NO_THREAD.to_string());
             }

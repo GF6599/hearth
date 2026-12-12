@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use ureq::Agent;
@@ -253,15 +253,22 @@ impl Source {
         })
     }
 
-    /// Reads the weather on a thread of its own: at once, then each time it
+    /// Reads the weather on a thread of its own: once the good read at
+    /// `last` is due for a refresh, or at once without one, then each time it
     /// may have changed, and sooner after a failure. `None` when no thread
     /// starts.
-    pub fn watch(self) -> Option<Watch> {
+    pub fn watch(self, last: Option<Instant>) -> Option<Watch> {
+        let due = last.map_or(Duration::ZERO, |at| {
+            self.refresh.saturating_sub(at.elapsed())
+        });
         let (sender, reads) = mpsc::channel();
         let (stop, stopped) = mpsc::channel::<()>();
         thread::Builder::new()
             .name("weather".into())
             .spawn(move || {
+                if stopped.recv_timeout(due) != Err(RecvTimeoutError::Timeout) {
+                    return;
+                }
                 let agent = agent();
                 while stopped.try_recv() == Err(TryRecvError::Empty) {
                     let read = self.fetch(&agent);
