@@ -1091,7 +1091,7 @@ fn a_weather_with_no_place_asks_for_one_and_saves_it() {
 fn concurrent_saves_keep_both_settings_and_the_file_mode() {
     // Given:
     let path = config_file("shared", Some(&"# settings\n".repeat(4000)));
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
     let start = std::sync::Barrier::new(2);
 
     // When:
@@ -1110,7 +1110,7 @@ fn concurrent_saves_keep_both_settings_and_the_file_mode() {
     assert_eq!(saved.sound, Some(false));
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-        0o600
+        0o640
     );
 }
 
