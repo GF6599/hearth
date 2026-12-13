@@ -156,8 +156,10 @@ fn tab_moves_to_the_next_scene() {
 #[test]
 fn q_quits() {
     let mut app = ticked(7, 1);
-    send(&mut app, vec![letter('q')]);
+    let sound = app.sound_on();
+    send(&mut app, vec![letter('q'), letter('m')]);
     assert!(app.should_quit);
+    assert_eq!(app.sound_on(), sound);
 }
 
 #[test]

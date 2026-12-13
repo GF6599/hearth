@@ -77,14 +77,14 @@ fn run_tui(mut app: App) -> std::io::Result<()> {
             let timeout = FRAME_RATE.saturating_sub(last_frame.elapsed());
             events::handle_events(&mut app, &mut source, timeout)?;
 
+            if app.should_quit {
+                break;
+            }
+
             if last_frame.elapsed() >= FRAME_RATE {
                 last_frame = Instant::now();
                 app.frame(terminal.get_frame().area());
                 play(&mut app, &mut speaker);
-            }
-
-            if app.should_quit {
-                break;
             }
         }
         Ok(())
