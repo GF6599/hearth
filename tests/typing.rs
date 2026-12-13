@@ -1773,6 +1773,21 @@ fn a_tick_that_types_sends_one_typing_cue() {
     panic!("the scene never held a function");
 }
 
+/// Typing includes the body of a constrained Rust function.
+/// Given: a function with a multiline where clause.
+/// When: its snippet finishes typing.
+/// Then: the constraints and body appear together.
+/// Why it matters: the signature alone skips the code the reader came to see.
+#[test]
+fn where_clause_keeps_the_function_body() {
+    // Given:
+    let code = "fn count<T>(xs: &[T]) -> usize\nwhere\n    T: Copy,\n{\n    xs.len()\n}";
+    // When:
+    let shown = settled_file("lib.rs", code, Rect::new(0, 0, 100, 30));
+    // Then:
+    assert!(typed(&shown).contains("xs.len()"));
+}
+
 /// Typing explains why a document-only checkout stays still.
 /// Given: a checkout with a Markdown document.
 /// When: the typing scene finishes looking for a function.
