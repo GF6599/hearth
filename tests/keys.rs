@@ -3,7 +3,6 @@
 mod events;
 mod frames;
 
-use std::net::TcpListener;
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyModifiers};
@@ -657,14 +656,12 @@ fn e_opens_the_lengths_editor_on_the_hourglass_only() {
     assert!(!shows_words(&hourglass, "› "));
 }
 
-/// A base address where nothing listens, in place of Open-Meteo.
-fn nowhere() -> &'static str {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    Box::leak(format!("http://{}", listener.local_addr().unwrap()).into_boxed_str())
-}
+/// A base address that refuses every read, in place of Open-Meteo. Nothing
+/// can listen on port 0, so no test sends a place it saves to the network.
+const NOWHERE: &str = "http://127.0.0.1:0";
 
 fn weather_with_no_place() -> App {
-    let mut app = App::new(SceneKind::Weather, 7, corpus()).reading_weather_from(nowhere());
+    let mut app = App::new(SceneKind::Weather, 7, corpus()).reading_weather_from(NOWHERE);
     app.tick(HOURGLASS);
     app
 }
@@ -755,7 +752,7 @@ fn esc_leaves_the_location_box_and_e_opens_it_again() {
 #[test]
 fn only_a_started_weather_asks_for_a_place() {
     // Given:
-    let mut app = App::picker(7, corpus()).reading_weather_from(nowhere());
+    let mut app = App::picker(7, corpus()).reading_weather_from(NOWHERE);
     app.tick(HOURGLASS);
 
     // When:
