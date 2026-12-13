@@ -336,7 +336,7 @@ fn esc_opens_the_picker_in_the_focused_pane() {
 
     // Then:
     let shown = frame(&app);
-    assert!(text_inside(&shown, LEFT).contains("scenes"));
+    assert!(text_inside(&shown, LEFT).contains("[fire]"));
     assert!(!text_inside(&shown, RIGHT).contains("scenes"));
 }
 
@@ -620,7 +620,11 @@ fn panes_too_small_to_draw_never_panic() {
 #[test]
 fn a_new_typing_speed_reaches_every_typing_pane() {
     // Given:
-    let mut app = App::new(SceneKind::Typing, 7, Arc::new(Corpus::embedded()));
+    let corpus = Arc::new(Corpus::from_files([(
+        "demo.rs".into(),
+        format!("fn demo() {{\n{}}}", "    work();\n".repeat(32)),
+    )]));
+    let mut app = App::new(SceneKind::Typing, 7, Arc::clone(&corpus));
     send_keys(&mut app, &[KeyCode::Char('v')]);
     let typing = ALL
         .iter()
@@ -637,13 +641,24 @@ fn a_new_typing_speed_reaches_every_typing_pane() {
     }
 
     // Then:
-    let mut faster = App::new(SceneKind::Typing, 7, Arc::new(Corpus::embedded()));
+    let mut slower = App::new(SceneKind::Typing, 7, Arc::clone(&corpus));
+    let mut faster = App::new(SceneKind::Typing, 7, corpus);
     send_keys(&mut faster, &[KeyCode::Char('+')]);
     for _ in 0..20 {
         faster.tick(LEFT);
+        slower.tick(LEFT);
     }
     let mut expected = Buffer::empty(AREA);
     faster.render(LEFT, &mut expected);
+    let mut normal = Buffer::empty(AREA);
+    slower.render(LEFT, &mut normal);
+    let code_rows = |buffer: &Buffer| {
+        text_inside(buffer, LEFT)
+            .lines()
+            .filter_map(|row| row.split('│').nth(1).map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    assert_ne!(code_rows(&normal), code_rows(&expected));
     assert_same_inside(&frame(&app), &expected, LEFT, "left typing");
 }
 

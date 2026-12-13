@@ -42,7 +42,7 @@ pub fn handle_events(
     dispatch(app, source.read()?);
 
     let mut drained = 0;
-    while drained < MAX_DRAINED_EVENTS && source.poll(Duration::ZERO)? {
+    while !app.should_quit && drained < MAX_DRAINED_EVENTS && source.poll(Duration::ZERO)? {
         dispatch(app, source.read()?);
         drained += 1;
     }

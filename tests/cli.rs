@@ -190,15 +190,14 @@ fn in_terminal(args: &[&str]) -> Command {
 
 /// Given: a config file that sets a theme, and a `git` first on the path
 /// that counts its runs and finds no history.
-/// When: hearth starts the river in a terminal, and `q` quits it `SETTLE`
-/// after the first git run.
-/// Then: git ran once.
+/// When: River starts, then Shift-Tab opens City and a split previews River.
+/// Then: each visible River reads the history once.
 ///
 /// Why it matters: each river that is built reads the history with its
 /// own `git log`, so a scene built twice at startup reads a large
 /// repository twice.
 #[test]
-fn the_river_reads_its_history_once_at_startup() {
+fn river_reads_its_history_once_at_startup_and_once_in_a_split() {
     // Quitting at the first run hides a second read that starts later.
     const SETTLE: Duration = Duration::from_millis(400);
 
@@ -232,6 +231,17 @@ fn the_river_reads_its_history_once_at_startup() {
         thread::sleep(Duration::from_millis(20));
     }
     thread::sleep(SETTLE);
+    let at_start = runs();
+    hearth
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"\x1b[Zv")
+        .unwrap();
+    while runs() <= at_start && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    thread::sleep(SETTLE);
     hearth.stdin.take().unwrap().write_all(b"q").unwrap();
     while hearth.try_wait().unwrap().is_none() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));
@@ -245,7 +255,8 @@ fn the_river_reads_its_history_once_at_startup() {
 
     // Then:
     assert!(quit, "hearth did not quit on q");
-    assert_eq!(count, 1);
+    assert_eq!(at_start, 1);
+    assert_eq!(count - at_start, 1, "history reads from the split");
 }
 
 /// Given: a latitude out of range on the command line, and a latitude with

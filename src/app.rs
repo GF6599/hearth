@@ -12,9 +12,9 @@ use crate::corpus::Corpus;
 use crate::lengths::LengthsEditor;
 use crate::location::LocationEditor;
 use crate::octant;
-use crate::pane::{self, Direction, Pane, Panes, Split, advance};
+use crate::pane::{self, Direction, Pane, Panes, Split};
 use crate::picker::{Entry, Picker};
-use crate::scene::{ALL, Control, FRAMES_PER_TICK, Rate, Scene, SceneKind, Settings};
+use crate::scene::{ALL, Control, FRAMES_PER_TICK, Rate, SceneKind, Settings};
 use crate::scenes::typing::Speed;
 use crate::sound::{Cue, Volume};
 use crate::theme::{self, Palette};
@@ -49,13 +49,7 @@ pub struct App {
     saving: Option<PathBuf>,
     /// Why the last change was not saved, shown with it in the notice.
     unsaved: Option<String>,
-    /// The marked scene, running in the picker's pane. Built when the
-    /// picker opens or the mark moves, so it always starts from its first
-    /// frame.
-    preview: Option<Box<dyn Scene>>,
-    preview_credit: u32,
     mode: Mode,
-    selected: usize,
     /// The first scene in the picker list on the last frame.
     picker_top: usize,
     /// What the user typed after `/` in the picker. `None` lists every
@@ -92,7 +86,6 @@ impl std::fmt::Debug for App {
             .field("speed", &self.speed)
             .field("rates", &self.rates)
             .field("mode", &self.mode)
-            .field("selected", &self.selected)
             .field("should_quit", &self.should_quit)
             .finish_non_exhaustive()
     }
@@ -145,10 +138,7 @@ impl App {
             notice_text: String::new(),
             saving: None,
             unsaved: None,
-            preview: None,
-            preview_credit: 0,
             mode: Mode::Running,
-            selected: kind.slot(),
             picker_top: 0,
             query: None,
             frames: 0,
@@ -167,7 +157,7 @@ impl App {
         if scene.is_some() {
             app.ask_for_location();
         } else {
-            app.open_picker();
+            app.mode = Mode::Picking;
         }
         app
     }
@@ -186,9 +176,6 @@ impl App {
                 self.speed,
                 self.settings,
             );
-        }
-        if self.mode == Mode::Picking {
-            self.build_preview();
         }
     }
 
@@ -302,8 +289,7 @@ impl App {
         }
     }
 
-    /// The pane under the picker holds still, and the picker's preview
-    /// runs in its place.
+    /// The focused pane runs at the preview size while the picker is open.
     pub fn frame(&mut self, area: Rect) {
         self.frames = self.frames.wrapping_add(1);
         // The notice holds still while it counts down, so only the frame
@@ -330,19 +316,23 @@ impl App {
             });
         }
         if let Some(focus) = picking {
-            let kind = ALL[self.selected];
-            let rate = self.rates[self.selected];
+            let rate = self.rates[self.slot()];
             let inside = layout.panes[focus];
-            let (preview, top) = self
-                .with_picker(|picker| (picker.preview_area(inside), picker.first_in_view(inside)));
+            let (preview, top) = self.with_picker(|picker| {
+                (
+                    picker
+                        .preview_area(inside)
+                        .filter(|_| !picker.entries.is_empty()),
+                    picker.first_in_view(inside),
+                )
+            });
             self.picker_top = top;
-            if let Some(scene) = &mut self.preview {
-                if let Some(preview) = preview {
-                    advance(&mut **scene, kind, rate, &mut self.preview_credit, preview);
-                    scene.drain_cues(&mut self.unheard);
-                } else {
-                    scene.hide();
-                }
+            let pane = self.panes.focused_mut();
+            if let Some(preview) = preview {
+                pane.tick(rate, preview);
+                pane.drain_cues(&mut self.unheard);
+            } else {
+                pane.hide();
             }
         }
         self.unheard.clear();
@@ -368,7 +358,7 @@ impl App {
             sized_by: &all,
             selected: listed
                 .iter()
-                .position(|slot| *slot == self.selected)
+                .position(|slot| *slot == self.slot())
                 .unwrap_or(0),
             top: self.picker_top,
             frame: self.frames,
@@ -401,10 +391,12 @@ impl App {
         for (index, (pane, inside)) in self.panes.iter().zip(&layout.panes).enumerate() {
             if Some(index) == picking {
                 self.with_picker(|picker| {
-                    let preview = picker.preview_area(*inside);
+                    let preview = picker
+                        .preview_area(*inside)
+                        .filter(|_| !picker.entries.is_empty());
                     picker.render(*inside, buf);
-                    if let (Some(scene), Some(preview)) = (&self.preview, preview) {
-                        scene.render(preview, buf);
+                    if let Some(preview) = preview {
+                        pane.render(preview, buf);
                     }
                 });
             } else {
@@ -675,9 +667,10 @@ impl App {
     }
 
     pub fn open_picker(&mut self) {
-        self.panes.focused_mut().hide();
         self.mode = Mode::Picking;
-        self.build_preview();
+        self.panes
+            .focused_mut()
+            .rebuild(&self.corpus, self.speed, self.settings);
     }
 
     pub fn is_searching(&self) -> bool {
@@ -690,45 +683,49 @@ impl App {
     }
 
     pub fn type_in_search(&mut self, letter: char) {
+        let was_empty = self.listed().is_empty();
         if let Some(query) = &mut self.query {
             query.push(letter);
         }
-        self.search_changed();
+        self.search_changed(was_empty);
     }
 
     pub fn erase_in_search(&mut self) {
+        let was_empty = self.listed().is_empty();
         if let Some(query) = &mut self.query {
             query.pop();
         }
-        self.search_changed();
+        self.search_changed(was_empty);
     }
 
     pub fn end_search(&mut self) {
+        let was_empty = self.listed().is_empty();
         self.query = None;
         self.picker_top = 0;
-        if self.preview.is_none() {
-            self.build_preview();
+        if was_empty {
+            self.panes
+                .focused_mut()
+                .rebuild(&self.corpus, self.speed, self.settings);
         }
     }
 
     /// The mark stays on its scene while that scene still matches, and
     /// moves to the first match when it does not. With no match the pane
     /// shows nothing, because no scene would start.
-    fn search_changed(&mut self) {
+    fn search_changed(&mut self, was_empty: bool) {
         self.picker_top = 0;
         let listed = self.listed();
         let Some(&first) = listed.first() else {
-            self.preview = None;
+            self.panes.focused_mut().hide();
             return;
         };
-        let target = if listed.contains(&self.selected) {
-            self.selected
+        let target = if listed.contains(&self.slot()) {
+            self.slot()
         } else {
             first
         };
-        if target != self.selected || self.preview.is_none() {
-            self.selected = target;
-            self.build_preview();
+        if target != self.slot() || was_empty {
+            self.show_preview(target);
         }
     }
 
@@ -755,29 +752,21 @@ impl App {
         if listed.is_empty() {
             return;
         }
-        let at = listed.iter().position(|slot| *slot == self.selected);
+        let at = listed.iter().position(|slot| *slot == self.slot());
         let next = at.map_or(0, |at| to(at, listed.len()));
         self.select(listed[next]);
     }
 
     fn select(&mut self, index: usize) {
-        if index != self.selected {
-            self.selected = index;
-            self.build_preview();
+        if index != self.slot() {
+            self.show_preview(index);
         }
     }
 
-    fn build_preview(&mut self) {
-        let kind = ALL[self.selected];
-        self.preview = Some(kind.build(
-            self.panes.focused().seed,
-            self.palette(),
-            self.background,
-            &self.corpus,
-            self.speed,
-            self.settings,
-        ));
-        self.preview_credit = 0;
+    fn show_preview(&mut self, index: usize) {
+        let pane = self.panes.focused_mut();
+        pane.kind = ALL[index];
+        pane.rebuild(&self.corpus, self.speed, self.settings);
     }
 
     pub fn move_focus(&mut self, direction: Direction) {
@@ -808,9 +797,8 @@ impl App {
             self.settings,
         );
         self.panes.split(split, pane);
-        self.selected = kind.slot();
         self.fresh = true;
-        self.open_picker();
+        self.mode = Mode::Picking;
     }
 
     pub fn close_pane(&mut self) {
@@ -823,7 +811,6 @@ impl App {
         if self.fresh {
             self.fresh = false;
             self.mode = Mode::Running;
-            self.preview = None;
             self.panes.close();
         }
     }
@@ -833,16 +820,14 @@ impl App {
             return;
         }
         self.query = None;
-        self.switch_to(ALL[self.selected]);
+        self.switch_to(self.panes.focused().kind);
         self.ask_for_location();
     }
 
     fn switch_to(&mut self, kind: SceneKind) {
         self.fresh = false;
         self.panes.focused_mut().kind = kind;
-        self.selected = kind.slot();
         self.mode = Mode::Running;
-        self.preview = None;
         self.restart();
     }
 
