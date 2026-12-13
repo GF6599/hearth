@@ -4,9 +4,11 @@ version: 2
 # so the release builds under the ignored target/ instead.
 dist: target/goreleaser
 
+env:
+  - RUSTUP_TOOLCHAIN=stable
+
 before:
   hooks:
-    - rustup default stable
     - cargo install --locked cargo-zigbuild@0.23.4
 
 builds:

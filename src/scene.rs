@@ -262,82 +262,47 @@ impl Cells {
     }
 }
 
-/// In the order of `ALL`, because `--help` lists the scenes in the order
-/// of this enum.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum SceneKind {
-    Embers,
-    Ink,
-    Tide,
-    Constellations,
-    Solar,
-    Drive,
-    City,
-    River,
-    Weather,
-    Matrix,
-    Fire,
-    Life,
-    Pipes,
-    Bonsai,
-    Aquarium,
-    Murmuration,
-    Hourglass,
-    Study,
-    Typing,
-    Noise,
+macro_rules! scene_catalog {
+    ($($kind:ident => $name:literal),+ $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+        pub enum SceneKind {
+            $(#[value(name = $name)] $kind),+
+        }
+
+        pub const ALL: &[SceneKind] = &[$(SceneKind::$kind),+];
+
+        impl SceneKind {
+            pub const fn name(self) -> &'static str {
+                match self { $(Self::$kind => $name),+ }
+            }
+        }
+    };
 }
 
-/// The order the picker lists and Tab cycles.
-pub const ALL: &[SceneKind] = &[
-    SceneKind::Embers,
-    SceneKind::Ink,
-    SceneKind::Tide,
-    SceneKind::Constellations,
-    SceneKind::Solar,
-    SceneKind::Drive,
-    SceneKind::City,
-    SceneKind::River,
-    SceneKind::Weather,
-    SceneKind::Matrix,
-    SceneKind::Fire,
-    SceneKind::Life,
-    SceneKind::Pipes,
-    SceneKind::Bonsai,
-    SceneKind::Aquarium,
-    SceneKind::Murmuration,
-    SceneKind::Hourglass,
-    SceneKind::Study,
-    SceneKind::Typing,
-    SceneKind::Noise,
-];
+scene_catalog! {
+    Embers => "embers",
+    Ink => "ink",
+    Tide => "tide",
+    Constellations => "constellations",
+    Solar => "solar",
+    Drive => "drive",
+    City => "city",
+    River => "river",
+    Weather => "weather",
+    Matrix => "matrix",
+    Fire => "fire",
+    Life => "life",
+    Pipes => "pipes",
+    Bonsai => "bonsai",
+    Aquarium => "aquarium",
+    Murmuration => "murmuration",
+    Hourglass => "hourglass",
+    Study => "study",
+    Typing => "typing",
+    Noise => "noise",
+}
 
 impl SceneKind {
-    pub fn name(self) -> &'static str {
-        match self {
-            SceneKind::Noise => "noise",
-            SceneKind::Matrix => "matrix",
-            SceneKind::Fire => "fire",
-            SceneKind::Embers => "embers",
-            SceneKind::Life => "life",
-            SceneKind::Pipes => "pipes",
-            SceneKind::Bonsai => "bonsai",
-            SceneKind::Aquarium => "aquarium",
-            SceneKind::Murmuration => "murmuration",
-            SceneKind::Ink => "ink",
-            SceneKind::Tide => "tide",
-            SceneKind::Constellations => "constellations",
-            SceneKind::Solar => "solar",
-            SceneKind::Drive => "drive",
-            SceneKind::City => "city",
-            SceneKind::River => "river",
-            SceneKind::Weather => "weather",
-            SceneKind::Hourglass => "hourglass",
-            SceneKind::Study => "study",
-            SceneKind::Typing => "typing",
-        }
-    }
-
     /// One line for the picker. The README's scene table says the same at
     /// length.
     pub fn summary(self) -> &'static str {
@@ -452,7 +417,7 @@ impl SceneKind {
     }
 
     pub fn slot(self) -> usize {
-        ALL.iter().position(|kind| *kind == self).unwrap_or(0)
+        self as usize
     }
 
     pub fn next(self) -> SceneKind {
