@@ -44,7 +44,7 @@ const TALLEST_WEED: u16 = 4;
 const SWAY_EVERY: u32 = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Heading {
+enum Heading {
     Left,
     Right,
 }
@@ -139,7 +139,7 @@ pub struct Aquarium {
     fish: Vec<Fish>,
     bubbles: Vec<Bubble>,
     weeds: Vec<Weed>,
-    stocked_by_hand: bool,
+
     ticks: u32,
     cues: Vec<Cue>,
 }
@@ -153,49 +153,14 @@ impl Aquarium {
             fish: Vec::new(),
             bubbles: Vec::new(),
             weeds: Vec::new(),
-            stocked_by_hand: false,
+
             ticks: 0,
             cues: Vec::new(),
         }
     }
 
-    /// A tank with one fish of the given sprite and nothing else, which
-    /// moves one column per tick. Random stocking stays off.
-    pub fn with_fish(
-        rng: Rng,
-        palette: &'static Palette,
-        area: Rect,
-        sprite: &[&str],
-        heading: Heading,
-        x: i32,
-        y: u16,
-    ) -> Self {
-        let mut tank = Self::new(rng, palette);
-        tank.size = (area.width, area.height);
-        tank.stocked_by_hand = true;
-        tank.release(Fish::new(sprite, heading, x, y, palette.love));
-        tank
-    }
-
-    /// A tank with one bubble and nothing else. Random stocking stays off.
-    pub fn with_bubble(rng: Rng, palette: &'static Palette, area: Rect, x: u16, y: u16) -> Self {
-        let mut tank = Self::new(rng, palette);
-        tank.size = (area.width, area.height);
-        tank.stocked_by_hand = true;
-        tank.bubbles.push(Bubble { x, y });
-        tank
-    }
-
     fn water_rows(&self) -> u16 {
         self.size.1.saturating_sub(SURFACE + 1)
-    }
-
-    /// Lets a fish into the tank when the water is deep enough for it.
-    fn release(&mut self, fish: Fish) {
-        if fish.height() == 0 || fish.height() > self.water_rows() {
-            return;
-        }
-        self.fish.push(fish);
     }
 
     fn random_depth(&mut self, height: u16) -> u16 {
@@ -227,7 +192,7 @@ impl Aquarium {
         };
         fish.y = self.random_depth(fish.height());
         fish.ticks_per_column = self.rng.random_range(1..=SLOWEST);
-        self.release(fish);
+        self.fish.push(fish);
     }
 
     fn plant_weeds(&mut self) {
@@ -298,18 +263,14 @@ impl Scene for Aquarium {
             self.size = (area.width, area.height);
             self.fish.clear();
             self.bubbles.clear();
-            if !self.stocked_by_hand {
-                self.plant_weeds();
-            }
+            self.plant_weeds();
         }
         if area.width == 0 || area.height == 0 {
             return;
         }
         self.cues.push(Cue::Aquarium);
         self.ticks = self.ticks.wrapping_add(1);
-        if !self.stocked_by_hand {
-            self.stock();
-        }
+        self.stock();
         self.swim();
         self.rise();
     }
@@ -370,6 +331,68 @@ impl Scene for Aquarium {
                 BUBBLE,
                 self.palette.foam,
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::ROSE_PINE;
+    use rand::SeedableRng;
+
+    /// Shows a fish entering from the left after it swims beyond the right edge.
+    /// Given: a fish moving past the last three columns.
+    /// When: the aquarium ticks across the edge.
+    /// Then: its last visible glyph leaves on the right and its first returns on the left.
+    /// Why it matters: a whole sprite jumping back into view breaks the wrap.
+    #[test]
+    fn fish_wraps_from_right_to_left() {
+        // Given:
+        let area = Rect::new(0, 0, 20, 8);
+        let mut tank = Aquarium::new(Rng::seed_from_u64(7), &ROSE_PINE);
+        tank.size = (area.width, area.height);
+        tank.fish
+            .push(Fish::new(SPRITES[0], Heading::Right, 17, 4, ROSE_PINE.love));
+        // When:
+        for _ in 0..2 {
+            tank.tick(area);
+        }
+        // Then:
+        let fish = |tank: &Aquarium| {
+            let mut buf = Buffer::empty(area);
+            tank.render(area, &mut buf);
+            area.positions()
+                .filter(|p| buf[*p].fg == ROSE_PINE.love)
+                .map(|p| (p.x, buf[p].symbol().to_owned()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(fish(&tank), [(19, ">".into())]);
+        // And:
+        tank.tick(area);
+        assert_eq!(fish(&tank), [(0, ">".into())]);
+    }
+
+    /// Shows a bubble rising until it reaches the waterline.
+    /// Given: a bubble six rows below the surface.
+    /// When: the aquarium ticks six times.
+    /// Then: the bubble rises one row per tick and leaves the surface clear.
+    /// Why it matters: a bubble that remains at the surface covers the waterline.
+    #[test]
+    fn bubble_rises_and_pops_at_the_surface() {
+        // Given:
+        let area = Rect::new(0, 0, 20, 10);
+        let mut tank = Aquarium::new(Rng::seed_from_u64(7), &ROSE_PINE);
+        tank.size = (area.width, area.height);
+        tank.bubbles.push(Bubble { x: 5, y: 6 });
+        // When:
+        for y in (0..6).rev() {
+            tank.tick(area);
+            let mut buf = Buffer::empty(area);
+            tank.render(area, &mut buf);
+            // Then:
+            assert_eq!(buf[(5, y)].symbol(), if y == SURFACE { "~" } else { "o" });
+            assert_ne!(buf[(5, y + 1)].symbol(), "o");
         }
     }
 }
