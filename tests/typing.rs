@@ -197,10 +197,13 @@ fn settled(scene: &mut Typing, area: Rect) -> Buffer {
 /// Ticks past the hold of the snippet on screen, then settles on the next.
 fn next_snippet(scene: &mut Typing, area: Rect) -> Buffer {
     let held = render(scene, area, area);
-    while render(scene, area, area) == held {
+    for _ in 0..5000 {
         scene.tick(area);
+        if render(scene, area, area) != held {
+            return settled(scene, area);
+        }
     }
-    settled(scene, area)
+    panic!("snippet never advanced from {held:?}")
 }
 
 fn cursors(buffer: &Buffer) -> Vec<Position> {
