@@ -54,9 +54,15 @@ fn lead(lines: &[&str], comment: &[bool], start: usize) -> usize {
 fn end(lines: &[&str], start: usize) -> usize {
     let indent = indentation(lines[start]);
     let mut last = start;
+    let mut constraints = lines[start].trim_end().ends_with(" where");
     for (index, line) in lines.iter().enumerate().skip(start + 1) {
         let trimmed = line.trim_start();
         if trimmed.is_empty() {
+            continue;
+        }
+        if indentation(line) == indent && trimmed.split_whitespace().next() == Some("where") {
+            constraints = true;
+            last = index;
             continue;
         }
         if indentation(line) > indent {
@@ -65,11 +71,15 @@ fn end(lines: &[&str], start: usize) -> usize {
         }
         let follows_signature = last == start || lines[last].trim_start().starts_with(')');
         if trimmed.starts_with('{')
-            && follows_signature
+            && (follows_signature || constraints)
             && !lines[last].trim_end().ends_with([':', '}'])
         {
+            constraints = false;
             last = index;
             continue;
+        }
+        if trimmed.starts_with(')') && trimmed.ends_with(" where") {
+            constraints = true;
         }
         let closes = trimmed.starts_with(['}', ')', ']'])
             || trimmed.split_whitespace().next() == Some("end");

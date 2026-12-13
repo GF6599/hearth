@@ -409,3 +409,46 @@ fn a_remote_without_a_user_cache_reports_the_missing_location() {
     assert!(!home.join("relative").exists());
     fs::remove_dir_all(home).unwrap();
 }
+
+/// Missing relative paths stay local even when shaped like GitHub shorthand.
+/// Given: an explicit relative path with no checkout.
+/// When: the CLI resolves it with remote protocols disabled.
+/// Then: the diagnostic names the missing local checkout.
+/// Why it matters: a mistyped path must not send a directory name to GitHub.
+#[test]
+fn missing_local_checkout_stays_local() {
+    // Given:
+    let folder = tempfile::tempdir().unwrap();
+    let home = folder.path();
+    // When:
+    let output = Command::new(env!("CARGO_BIN_EXE_hearth"))
+        .args(["typing", "--repo", "./absent"])
+        .current_dir(home)
+        .env("XDG_CONFIG_HOME", home)
+        .env("XDG_CACHE_HOME", home)
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .output()
+        .unwrap();
+    // Then:
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("./absent"));
+}
+
+/// River opens a checkout with history and no functions.
+/// Given: a committed Markdown file.
+/// When: River starts without a terminal.
+/// Then: the CLI reaches terminal setup.
+/// Why it matters: River reads commits in documentation repositories.
+#[test]
+fn river_accepts_document_history() {
+    // Given:
+    let repo = repository("river-doc", &[("README.md", "Notes")]);
+    // When:
+    let (_, stderr) = run(
+        &["river", "--repo", repo.to_str().unwrap()],
+        &config_home("river-doc", None),
+    );
+    // Then:
+    fs::remove_dir_all(repo).unwrap();
+    assert!(stderr.contains("cannot open the terminal"), "{stderr}");
+}

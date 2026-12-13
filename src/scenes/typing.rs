@@ -349,6 +349,8 @@ impl Typing {
             if let Some(span) = spans.into_iter().max_by_key(Range::len) {
                 self.open(file, source, &highlighted, span);
             }
+        } else {
+            self.order.clear();
         }
     }
 
@@ -700,6 +702,9 @@ impl Scene for Typing {
         // The rules above and below the code take a row each.
         self.rows = Some(frame_height(area).saturating_sub(2));
         if self.current.is_none() {
+            if self.order.is_empty() {
+                return;
+            }
             self.open_next();
             // The wait for the first function draws nothing, so the frames
             // after it do not depend on how long it took.
@@ -754,9 +759,12 @@ impl Scene for Typing {
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
         let Some((_, first)) = self.current else {
-            if self.scan.is_some() {
-                scene::draw_notice(FINDING, area, self.palette, buf);
-            }
+            let notice = if self.order.is_empty() {
+                "no function to type"
+            } else {
+                FINDING
+            };
+            scene::draw_notice(notice, area, self.palette, buf);
             return;
         };
         if area.is_empty() {

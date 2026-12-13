@@ -197,10 +197,13 @@ fn settled(scene: &mut Typing, area: Rect) -> Buffer {
 /// Ticks past the hold of the snippet on screen, then settles on the next.
 fn next_snippet(scene: &mut Typing, area: Rect) -> Buffer {
     let held = render(scene, area, area);
-    while render(scene, area, area) == held {
+    for _ in 0..5000 {
         scene.tick(area);
+        if render(scene, area, area) != held {
+            return settled(scene, area);
+        }
     }
-    settled(scene, area)
+    panic!("snippet never advanced from {held:?}")
 }
 
 fn cursors(buffer: &Buffer) -> Vec<Position> {
@@ -1771,4 +1774,33 @@ fn a_tick_that_types_sends_one_typing_cue() {
         last = now;
     }
     panic!("the scene never held a function");
+}
+
+/// Typing includes the body of a constrained Rust function.
+/// Given: a function with a multiline where clause.
+/// When: its snippet finishes typing.
+/// Then: the constraints and body appear together.
+/// Why it matters: the signature alone skips the code the reader came to see.
+#[test]
+fn where_clause_keeps_the_function_body() {
+    // Given:
+    let code = "fn count<T>(xs: &[T]) -> usize\nwhere\n    T: Copy,\n{\n    xs.len()\n}";
+    // When:
+    let shown = settled_file("lib.rs", code, Rect::new(0, 0, 100, 30));
+    // Then:
+    assert!(typed(&shown).contains("xs.len()"));
+}
+
+/// Typing explains why a document-only checkout stays still.
+/// Given: a checkout with a Markdown document.
+/// When: the typing scene finishes looking for a function.
+/// Then: the pane displays the missing-function diagnostic.
+/// Why it matters: users can switch to Typing after starting River.
+#[test]
+fn a_document_only_corpus_explains_the_empty_scene() {
+    // Given, when:
+    let area = Rect::new(0, 0, 80, 12);
+    let shown = settled_file("README.md", "# Notes", area);
+    // Then:
+    assert!((0..area.height).any(|y| row_text(&shown, y).contains("no function to type")));
 }
