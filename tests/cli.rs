@@ -398,3 +398,27 @@ fn a_remote_without_a_user_cache_reports_the_missing_location() {
     assert!(!home.join("relative").exists());
     fs::remove_dir_all(home).unwrap();
 }
+
+/// Missing relative paths stay local even when shaped like GitHub shorthand.
+/// Given: an explicit relative path with no checkout.
+/// When: the CLI resolves it with remote protocols disabled.
+/// Then: the diagnostic names the missing local checkout.
+/// Why it matters: a mistyped path must not send a directory name to GitHub.
+#[test]
+fn missing_local_checkout_stays_local() {
+    // Given:
+    let folder = tempfile::tempdir().unwrap();
+    let home = folder.path();
+    // When:
+    let output = Command::new(env!("CARGO_BIN_EXE_hearth"))
+        .args(["typing", "--repo", "./absent"])
+        .current_dir(home)
+        .env("XDG_CONFIG_HOME", home)
+        .env("XDG_CACHE_HOME", home)
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .output()
+        .unwrap();
+    // Then:
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("./absent"));
+}

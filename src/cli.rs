@@ -94,8 +94,15 @@ impl Cli {
                 Err(_) => corpus,
             });
         };
-        if Path::new(repo).is_dir() {
-            return Corpus::from_checkout(Path::new(repo));
+        let path = Path::new(repo);
+        if path.is_dir() {
+            return Corpus::from_checkout(path);
+        }
+        if path.is_absolute() || path.starts_with(".") || path.starts_with("..") {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("local checkout is not a directory: {repo}"),
+            ));
         }
         let address = clone_address(repo);
         let cache = config::xdg_dir("XDG_CACHE_HOME", ".cache").ok_or_else(|| {
