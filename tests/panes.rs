@@ -336,7 +336,7 @@ fn esc_opens_the_picker_in_the_focused_pane() {
 
     // Then:
     let shown = frame(&app);
-    assert!(text_inside(&shown, LEFT).contains("scenes"));
+    assert!(text_inside(&shown, LEFT).contains("[fire]"));
     assert!(!text_inside(&shown, RIGHT).contains("scenes"));
 }
 
