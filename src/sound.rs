@@ -1,9 +1,9 @@
 //! The cues a scene sends, the mixer that turns them into the recordings
 //! they stand for, and the speaker that plays them.
 
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::thread;
+use std::time::Instant;
 
 /// What happened in a scene on its last tick, for the mixer to sound.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -131,7 +131,8 @@ impl Volume {
 
 #[derive(Debug)]
 struct Recording {
-    frames: Vec<[f32; 2]>,
+    samples: Vec<f32>,
+    channels: usize,
     rate: u32,
 }
 
@@ -143,15 +144,20 @@ impl Recording {
         let channels = decoded
             .channels
             .map_or(1, |channels| usize::from(channels.num()));
-        let frames = decoded
-            .samples
-            .chunks_exact(channels)
-            .map(|frame| [frame[0], frame[channels - 1]])
-            .collect();
         Self {
-            frames,
+            samples: decoded.samples,
+            channels,
             rate: decoded.sample_rate,
         }
+    }
+
+    fn len(&self) -> usize {
+        self.samples.len() / self.channels
+    }
+
+    fn stereo(&self, frame: usize) -> [f32; 2] {
+        let first = frame * self.channels;
+        [self.samples[first], self.samples[first + self.channels - 1]]
     }
 }
 
@@ -164,8 +170,7 @@ struct Track {
     /// What brings the recording to the loudness of the fire. The tide and
     /// the wind take their gains from their scenes.
     gain: f32,
-    recording: OnceLock<Recording>,
-    preparing: AtomicBool,
+    recording: Mutex<Weak<Recording>>,
 }
 
 impl Track {
@@ -173,17 +178,50 @@ impl Track {
         Self {
             mp3,
             gain,
-            recording: OnceLock::new(),
-            preparing: AtomicBool::new(false),
+            recording: Mutex::new(Weak::new()),
         }
     }
 
-    fn recording(&self) -> &Recording {
-        self.recording.get_or_init(|| Recording::decode(self.mp3))
+    fn load(&self) -> Arc<Recording> {
+        let mut cached = self.recording.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(recording) = cached.upgrade() {
+            return recording;
+        }
+        let recording = Arc::new(Recording::decode(self.mp3));
+        *cached = Arc::downgrade(&recording);
+        recording
     }
 
-    fn decoded(&self) -> bool {
-        self.recording.get().is_some()
+    fn cached(&self) -> Option<Arc<Recording>> {
+        self.recording.try_lock().ok()?.upgrade()
+    }
+}
+
+#[derive(Debug)]
+struct Recordings {
+    main: Arc<Recording>,
+    // Keep thunder or foghorn ready for as long as its weather bed plays.
+    _overlay: Option<Arc<Recording>>,
+}
+
+impl Recordings {
+    fn load(cue: Cue) -> Self {
+        let (main, overlay) = tracks(cue);
+        Self {
+            main: main.load(),
+            _overlay: overlay.map(Track::load),
+        }
+    }
+
+    fn cached(cue: Cue) -> Option<Self> {
+        let (main, overlay) = tracks(cue);
+        Some(Self {
+            main: main.cached()?,
+            _overlay: match overlay {
+                Some(track) => Some(track.cached()?),
+                None => None,
+            },
+        })
     }
 }
 
@@ -286,30 +324,124 @@ const STEADY: [Cue; 23] = [
     Cue::Snow,
 ];
 
+/// Seconds a cue can go unasked before its decode belongs to a scene that
+/// is gone. A scene sends its cue on each tick it plays.
+const STALE: f32 = HOLD + FADE_OUT;
+
+/// The decodes that the scenes in view still ask for. Each result waits
+/// for its own cue, so two scenes that start together both get theirs.
+struct Preparation {
+    /// Cues that wait for a decode, with the last time each was asked for.
+    wanted: Vec<(Cue, Instant)>,
+    /// The cue whose decode runs now. It cannot go stale, because a decode
+    /// that started finishes.
+    decoding: Option<Cue>,
+    /// Decoded recordings that no cue has taken yet.
+    ready: Vec<(Cue, Recordings, Instant)>,
+    running: bool,
+}
+
+static PREPARATION: Mutex<Preparation> = Mutex::new(Preparation {
+    wanted: Vec::new(),
+    decoding: None,
+    ready: Vec::new(),
+    running: false,
+});
+
+impl Preparation {
+    fn lock() -> MutexGuard<'static, Self> {
+        PREPARATION.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn forget_stale(&mut self) {
+        let asked = |at: &Instant| at.elapsed().as_secs_f32() <= STALE;
+        self.wanted.retain(|(_, at)| asked(at));
+        self.ready.retain(|(_, _, at)| asked(at));
+    }
+}
+
+fn same_track(one: Cue, other: Cue) -> bool {
+    std::ptr::eq(tracks(one).0, tracks(other).0)
+}
+
+/// Says if `wanted` decodes the recording of `cue`, as the storm does for
+/// its thunder.
+fn covers(wanted: Cue, cue: Cue) -> bool {
+    let (main, overlay) = tracks(wanted);
+    let track = tracks(cue).0;
+    std::ptr::eq(main, track) || overlay.is_some_and(|shot| std::ptr::eq(shot, track))
+}
+
 /// Says if the recordings of `cue` are decoded, so the cue plays with no
 /// wait.
 pub fn decoded(cue: Cue) -> bool {
-    let (track, over) = tracks(cue);
-    track.decoded() && over.is_none_or(Track::decoded)
+    Recordings::cached(cue).is_some()
 }
 
-/// Starts the decode of the recordings of `cue` on a thread of its own,
-/// once, and returns at once. A thread that does not start leaves the next
-/// call to try again.
+/// Asks for the recordings of `cue` on a thread of its own, and returns at
+/// once. A thread that does not start leaves the next call to try again.
 pub fn prepare(cue: Cue) {
-    let (track, over) = tracks(cue);
-    if decoded(cue) || track.preparing.swap(true, Ordering::AcqRel) {
+    if decoded(cue) {
         return;
     }
-    let started = thread::Builder::new().name("sound".into()).spawn(move || {
-        track.recording();
-        if let Some(over) = over {
-            over.recording();
-        }
-    });
-    if started.is_err() {
-        track.preparing.store(false, Ordering::Release);
+    let mut state = Preparation::lock();
+    state.forget_stale();
+    let now = Instant::now();
+    if let Some((_, _, at)) = state
+        .ready
+        .iter_mut()
+        .find(|(held, ..)| same_track(*held, cue))
+    {
+        *at = now;
+        return;
     }
+    if state.decoding.is_some_and(|decoding| covers(decoding, cue)) {
+        return;
+    }
+    match state
+        .wanted
+        .iter_mut()
+        .find(|(wanted, _)| covers(*wanted, cue))
+    {
+        Some((_, at)) => *at = now,
+        None => state.wanted.push((cue, now)),
+    }
+    if !state.running {
+        state.running = thread::Builder::new()
+            .name("sound".into())
+            .spawn(decode_wanted)
+            .is_ok();
+    }
+}
+
+/// Decodes the last cue asked for first, so the scene that came into view
+/// last sounds first.
+fn decode_wanted() {
+    let mut state = Preparation::lock();
+    while let Some((cue, _)) = state.wanted.pop() {
+        state.decoding = Some(cue);
+        drop(state);
+        let recordings = Recordings::load(cue);
+        state = Preparation::lock();
+        state.decoding = None;
+        state.ready.push((cue, recordings, Instant::now()));
+    }
+    state.running = false;
+}
+
+fn ready(cue: Cue) -> Option<Recordings> {
+    let mut state = Preparation::lock();
+    state.forget_stale();
+    if let Some(place) = state
+        .ready
+        .iter()
+        .position(|(held, ..)| same_track(*held, cue))
+    {
+        return Some(state.ready.swap_remove(place).1);
+    }
+    let recordings = Recordings::cached(cue)?;
+    state.wanted.retain(|(wanted, _)| !same_track(*wanted, cue));
+    Some(recordings)
 }
 
 /// A recording that loops while its cue keeps coming, and fades out when
@@ -318,6 +450,7 @@ pub fn prepare(cue: Cue) {
 /// decodes in `frame`, which runs on the audio thread.
 #[derive(Debug)]
 struct Bed {
+    recordings: Option<Recordings>,
     track: &'static Track,
     /// The place in the recording, in its frames.
     place: f64,
@@ -335,6 +468,7 @@ impl Bed {
     fn new(track: &'static Track, rate: f32) -> Self {
         Self {
             track,
+            recordings: None,
             place: 0.0,
             rate: f64::from(rate),
             level: 0.0,
@@ -345,14 +479,15 @@ impl Bed {
         }
     }
 
-    fn cue(&mut self) {
-        self.track.recording();
+    fn cue(&mut self, recordings: Recordings) {
+        self.recordings = Some(recordings);
         self.held = self.hold;
     }
 
     fn silence(&mut self) {
         self.held = 0;
         self.level = 0.0;
+        self.recordings = None;
     }
 
     fn frame(&mut self) -> [f32; 2] {
@@ -362,18 +497,26 @@ impl Bed {
         } else {
             self.level = (self.level - self.fall).max(0.0);
         }
-        let Some(recording) = self.track.recording.get() else {
+        if self.level == 0.0 {
+            self.recordings = None;
+            return [0.0; 2];
+        }
+        let Some(recordings) = &self.recordings else {
             return [0.0; 2];
         };
-        let frames = &recording.frames;
-        if self.level == 0.0 || frames.is_empty() {
+        let recording = &recordings.main;
+        let frames = recording.len();
+        if frames == 0 {
             return [0.0; 2];
         }
         let step = f64::from(recording.rate) / self.rate;
         let index = self.place as usize;
         let share = (self.place - index as f64) as f32;
-        let (now, next) = (frames[index], frames[(index + 1) % frames.len()]);
-        self.place = (self.place + step) % frames.len() as f64;
+        let (now, next) = (
+            recording.stereo(index),
+            recording.stereo((index + 1) % frames),
+        );
+        self.place = (self.place + step) % frames as f64;
         let gain = self.level * self.track.gain;
         [0, 1].map(|c| (now[c] + (next[c] - now[c]) * share) * gain)
     }
@@ -385,6 +528,7 @@ impl Bed {
 /// Like a bed, it is silent until its recording is decoded.
 #[derive(Debug)]
 struct Shot {
+    recording: Option<Arc<Recording>>,
     track: &'static Track,
     /// The place of each voice that sounds, in the recording's frames.
     voices: [Option<f64>; VOICES],
@@ -398,14 +542,15 @@ impl Shot {
     fn new(track: &'static Track, rate: f32, edges: (f32, f32)) -> Self {
         Self {
             track,
+            recording: None,
             voices: [None; VOICES],
             rate: f64::from(rate),
             edges: (f64::from(edges.0), f64::from(edges.1)),
         }
     }
 
-    fn cue(&mut self) {
-        self.track.recording();
+    fn cue(&mut self, recording: Arc<Recording>) {
+        self.recording = Some(recording);
         if let Some(free) = self.voices.iter_mut().find(|voice| voice.is_none()) {
             *free = Some(0.0);
         }
@@ -413,33 +558,37 @@ impl Shot {
 
     fn silence(&mut self) {
         self.voices = [None; VOICES];
+        self.recording = None;
     }
 
     fn frame(&mut self) -> [f32; 2] {
         let mut sum = [0.0; 2];
-        let Some(recording) = self.track.recording.get() else {
+        let Some(recording) = &self.recording else {
             return sum;
         };
-        let frames = &recording.frames;
+        let frames = recording.len();
         let rate = f64::from(recording.rate);
         for voice in &mut self.voices {
             let Some(place) = *voice else {
                 continue;
             };
             let index = place as usize;
-            if index + 1 >= frames.len() {
+            if index + 1 >= frames {
                 *voice = None;
                 continue;
             }
-            let left = (frames.len() - 1) as f64 - place;
+            let left = (frames - 1) as f64 - place;
             let edge = (place / (self.edges.0 * rate))
                 .min(left / (self.edges.1 * rate))
                 .min(1.0);
             let share = (place - index as f64) as f32;
-            let (now, next) = (frames[index], frames[index + 1]);
+            let (now, next) = (recording.stereo(index), recording.stereo(index + 1));
             let gain = edge as f32 * self.track.gain;
             sum = [0, 1].map(|c| sum[c] + (now[c] + (next[c] - now[c]) * share) * gain);
             *voice = Some(place + rate / self.rate);
+        }
+        if self.voices.iter().all(Option::is_none) {
+            self.recording = None;
         }
         sum
     }
@@ -515,22 +664,27 @@ impl Mixer {
         if !self.on {
             return;
         }
+        let recordings = ready(cue).unwrap_or_else(|| Recordings::load(cue));
+        self.play_ready(cue, recordings);
+    }
+
+    fn play_ready(&mut self, cue: Cue, recordings: Recordings) {
         match cue {
             Cue::Tide { swell } => {
-                self.tide.cue();
+                self.tide.cue(recordings);
                 self.swell.target = swell;
             }
-            Cue::Storm => self.storm.cue(),
-            Cue::Thunder => self.thunder.cue(),
-            Cue::Fog => self.fog.cue(),
-            Cue::Foghorn => self.foghorn.cue(),
+            Cue::Storm => self.storm.cue(recordings),
+            Cue::Thunder => self.thunder.cue(recordings.main),
+            Cue::Fog => self.fog.cue(recordings),
+            Cue::Foghorn => self.foghorn.cue(recordings.main),
             Cue::Wind { gust } => {
-                self.wind.cue();
+                self.wind.cue(recordings);
                 self.gust.target = gust;
             }
             steady => {
                 if let Some(index) = STEADY.iter().position(|cue| *cue == steady) {
-                    self.steady[index].cue();
+                    self.steady[index].cue(recordings);
                 }
             }
         }
@@ -596,15 +750,18 @@ pub use speaker::stops_the_sound;
 /// never waits for the draw loop.
 #[cfg(target_os = "macos")]
 mod speaker {
+    use std::sync::Arc;
     use std::sync::mpsc::{self, Receiver, Sender};
+    use std::time::Instant;
 
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
-    use super::{Cue, Mixer, Volume, decoded, prepare};
+    use super::{Cue, Mixer, Preparation, Recording, Recordings, STALE, Volume, prepare, ready};
 
     enum Message {
-        Cue(Cue),
-        On(bool),
+        Cue(Cue, Recordings),
+        On,
+        Mute(Sender<()>),
         Volume(Volume),
     }
 
@@ -618,8 +775,11 @@ mod speaker {
         send: Sender<Message>,
         errors: Receiver<String>,
         on: bool,
+        muted: Option<Receiver<()>>,
         volume: Volume,
         stream: cpal::Stream,
+        last_cue: Instant,
+        retained: Vec<Arc<Recording>>,
     }
 
     impl std::fmt::Debug for Speaker {
@@ -655,8 +815,12 @@ mod speaker {
                     move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
                         while let Ok(message) = receive.try_recv() {
                             match message {
-                                Message::Cue(cue) => mixer.play(cue),
-                                Message::On(on) => mixer.set_on(on),
+                                Message::Cue(cue, recordings) => mixer.play_ready(cue, recordings),
+                                Message::On => mixer.set_on(true),
+                                Message::Mute(done) => {
+                                    mixer.set_on(false);
+                                    let _ = done.send(());
+                                }
                                 Message::Volume(volume) => mixer.set_volume(volume),
                             }
                         }
@@ -684,8 +848,11 @@ mod speaker {
                 send,
                 errors,
                 on,
+                muted: None,
                 volume,
                 stream,
+                last_cue: Instant::now(),
+                retained: Vec::new(),
             };
             speaker.run()?;
             Ok(speaker)
@@ -697,13 +864,26 @@ mod speaker {
         /// through `take_error`. A cue whose recording is not decoded yet
         /// starts the decode and is dropped, so the audio thread never
         /// decodes.
-        pub fn play(&self, cues: impl IntoIterator<Item = Cue>) {
+        pub fn play(&mut self, cues: impl IntoIterator<Item = Cue>) {
+            // Keep the last owner on the control thread so freeing PCM never stalls a callback.
+            self.retained.retain(|clip| Arc::strong_count(clip) > 1);
+            if !self.on || self.last_cue.elapsed().as_secs_f32() > STALE {
+                let mut state = Preparation::lock();
+                state.wanted.clear();
+                state.ready.clear();
+            }
             if !self.on {
                 return;
             }
             for cue in cues {
-                if decoded(cue) {
-                    let _ = self.send.send(Message::Cue(cue));
+                self.last_cue = Instant::now();
+                if let Some(recordings) = ready(cue) {
+                    for clip in std::iter::once(&recordings.main).chain(&recordings._overlay) {
+                        if !self.retained.iter().any(|held| Arc::ptr_eq(held, clip)) {
+                            self.retained.push(Arc::clone(clip));
+                        }
+                    }
+                    let _ = self.send.send(Message::Cue(cue, recordings));
                 } else {
                     prepare(cue);
                 }
@@ -711,12 +891,26 @@ mod speaker {
         }
 
         pub fn set_on(&mut self, on: bool) -> Result<(), String> {
-            if on == self.on {
-                return Ok(());
+            if on != self.on {
+                self.on = on;
+                if on {
+                    self.muted = None;
+                    let _ = self.send.send(Message::On);
+                    return self.run();
+                }
+                let (done, muted) = mpsc::channel();
+                let _ = self.send.send(Message::Mute(done));
+                self.muted = Some(muted);
             }
-            self.on = on;
-            let _ = self.send.send(Message::On(on));
-            self.run()
+            if self
+                .muted
+                .as_ref()
+                .is_some_and(|done| done.try_recv().is_ok())
+            {
+                self.muted = None;
+                return self.run();
+            }
+            Ok(())
         }
 
         pub fn set_volume(&mut self, volume: Volume) {
@@ -769,5 +963,44 @@ mod speaker {
         pub fn take_error(&self) -> Option<String> {
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::{Cue, Recordings, prepare, ready};
+
+    /// Two scenes that start together both get their recordings.
+    /// Given: the river and the fire, neither decoded, cued in every frame.
+    /// When: each frame takes the recordings that are ready and prepares the rest.
+    /// Then: both recordings become ready.
+    /// Why it matters: a split shows two scenes at once, and a decode that
+    /// the other cue throws away leaves both scenes silent.
+    #[test]
+    fn two_scenes_that_start_together_both_get_their_recordings() {
+        // Given:
+        let cues = [Cue::River, Cue::Fire];
+        let mut held: Vec<(Cue, Recordings)> = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(10);
+
+        // When:
+        while held.len() < cues.len() && Instant::now() < deadline {
+            for cue in cues {
+                match ready(cue) {
+                    Some(recordings) if !held.iter().any(|(got, _)| *got == cue) => {
+                        held.push((cue, recordings));
+                    }
+                    Some(_) => {}
+                    None => prepare(cue),
+                }
+            }
+            std::thread::sleep(Duration::from_millis(33));
+        }
+
+        // Then:
+        let got: Vec<Cue> = held.iter().map(|(cue, _)| *cue).collect();
+        assert_eq!(got.len(), cues.len(), "ready after 10 s: {got:?}");
     }
 }
