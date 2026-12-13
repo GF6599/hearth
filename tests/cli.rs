@@ -422,3 +422,22 @@ fn missing_local_checkout_stays_local() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("./absent"));
 }
+
+/// River opens a checkout with history and no functions.
+/// Given: a committed Markdown file.
+/// When: River starts without a terminal.
+/// Then: the CLI reaches terminal setup.
+/// Why it matters: River reads commits in documentation repositories.
+#[test]
+fn river_accepts_document_history() {
+    // Given:
+    let repo = repository("river-doc", &[("README.md", "Notes")]);
+    // When:
+    let (_, stderr) = run(
+        &["river", "--repo", repo.to_str().unwrap()],
+        &config_home("river-doc", None),
+    );
+    // Then:
+    fs::remove_dir_all(repo).unwrap();
+    assert!(stderr.contains("cannot open the terminal"), "{stderr}");
+}
