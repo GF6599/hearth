@@ -30,70 +30,91 @@ const AREA: Rect = Rect::new(0, 0, 100, 30);
 struct Server {
     base: String,
     requests: Receiver<String>,
+    stop: mpsc::Sender<()>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+        if let Some(worker) = self.worker.take() {
+            let result = worker.join();
+            if !thread::panicking() {
+                result.unwrap();
+            }
+        }
+    }
 }
 
 fn serve_after(status: &str, body: &str, gate: Option<Receiver<()>>) -> Server {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let reply = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    let (sender, requests) = mpsc::channel();
-    thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else { return };
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            let mut header = String::new();
-            while reader.read_line(&mut header).unwrap() > 2 {
-                header.clear();
-            }
-            if let Some(gate) = &gate {
-                gate.recv().unwrap();
-            }
-            let _ = sender.send(line.trim_end().to_string());
-            let _ = stream.write_all(reply.as_bytes());
-        }
-    });
-    Server { base, requests }
+    serve_in_turn(vec![(status, body.to_string())], gate)
 }
 
 fn serve(status: &str, body: &str) -> Server {
     serve_after(status, body, None)
 }
 
-/// A local server that answers its requests with `replies` in turn, and
-/// then with the last of them. It answers each request only once `gate`
-/// lets it.
-fn serve_in_turn(replies: Vec<(&'static str, String)>, gate: Receiver<()>) -> Server {
+fn serve_in_turn(replies: Vec<(&str, String)>, gate: Option<Receiver<()>>) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let replies: Vec<_> = replies.into_iter().map(|(status, body)| format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )).collect();
     let (sender, requests) = mpsc::channel();
-    thread::spawn(move || {
-        for (served, stream) in listener.incoming().enumerate() {
-            let Ok(mut stream) = stream else { return };
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let (stop, stopped) = mpsc::channel();
+    let worker = thread::spawn(move || {
+        let mut replies = replies
+            .iter()
+            .chain(std::iter::repeat(replies.last().unwrap()));
+        let poll = Duration::from_millis(5);
+        while stopped.try_recv().is_err() {
+            let mut stream = match listener.accept() {
+                Ok((stream, _)) => stream,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    if stopped.recv_timeout(poll).is_ok() {
+                        break;
+                    }
+                    continue;
+                }
+                Err(error) => panic!("weather listener: {error}"),
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut reader = BufReader::new(&stream);
             let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
+            if reader.read_line(&mut line).is_err() {
+                continue;
+            }
             let mut header = String::new();
-            while reader.read_line(&mut header).unwrap() > 2 {
+            while reader.read_line(&mut header).is_ok_and(|n| n > 2) {
                 header.clear();
             }
-            if gate.recv().is_err() {
-                return;
+            if let Some(gate) = &gate {
+                loop {
+                    if stopped.try_recv().is_ok() {
+                        return;
+                    }
+                    match gate.recv_timeout(poll) {
+                        Ok(()) => break,
+                        Err(RecvTimeoutError::Timeout) => continue,
+                        Err(RecvTimeoutError::Disconnected) => return,
+                    }
+                }
             }
-            let (status, body) = &replies[served.min(replies.len() - 1)];
-            let reply = format!(
-                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
             let _ = sender.send(line.trim_end().to_string());
-            let _ = stream.write_all(reply.as_bytes());
+            let _ = stream.write_all(replies.next().unwrap().as_bytes());
         }
     });
-    Server { base, requests }
+    Server {
+        base,
+        requests,
+        stop,
+        worker: Some(worker),
+    }
 }
 
 /// A base address where nothing listens.
@@ -321,29 +342,30 @@ fn is_day_tells_day_from_night() {
 fn a_reply_hearth_cannot_use_shows_what_went_wrong() {
     let refusal = r#"{"error":true,"reason":"Latitude must be in range of -90 to 90°.\u001b[2J"}"#;
     let no_temperature = r#"{"current":{"weather_code":3,"wind_speed_10m":2.0,"is_day":1}}"#;
-    for (base, expected) in [
+    for (server, expected) in [
         (
-            serve("400 Bad Request", refusal).base,
+            Some(serve("400 Bad Request", refusal)),
             "Open-Meteo: Latitude must be in range of -90 to 90°.",
         ),
         (
-            serve("500 Internal Server Error", "<html>").base,
+            Some(serve("500 Internal Server Error", "<html>")),
             "Open-Meteo answered 500",
         ),
         (
-            serve("200 OK", "<html>").base,
+            Some(serve("200 OK", "<html>")),
             "Open-Meteo sent a reply hearth cannot read",
         ),
         (
-            serve("200 OK", no_temperature).base,
+            Some(serve("200 OK", no_temperature)),
             "Open-Meteo sent no temperature_2m",
         ),
         (
-            serve("200 OK", &current(42, 5.0, 3.0)).base,
+            Some(serve("200 OK", &current(42, 5.0, 3.0))),
             "Open-Meteo sent weather code 42, which hearth does not know",
         ),
-        (closed(), "cannot reach Open-Meteo"),
+        (None, "cannot reach Open-Meteo"),
     ] {
+        let base = server.as_ref().map_or_else(closed, |s| s.base.clone());
         // When:
         let mut scene = Weather::new(
             seeded(),
@@ -459,7 +481,7 @@ fn a_weather_preview_only_fetches_while_visible() {
         Arc::new(Corpus::default()),
         &config,
     )
-    .reading_weather_from(Box::leak(server.base.into_boxed_str()));
+    .reading_weather_from(Box::leak(server.base.clone().into_boxed_str()));
     let narrow = Rect::new(0, 0, 40, 12);
     let wide = Rect::new(0, 0, 260, 40);
     let quiet = || {
@@ -1517,7 +1539,7 @@ fn a_refresh_that_fails_keeps_the_sky_and_the_last_weather() {
             ("500 Internal Server Error", "<html>".to_string()),
             ("200 OK", current(3, 9.0, 10.0)),
         ],
-        gate,
+        Some(gate),
     );
     let wait = Duration::from_millis(50);
     let source = Source::new(&server.base, oslo()).every(wait, wait);
@@ -2005,4 +2027,22 @@ fn the_emblem_still_moves_after_a_long_run() {
 
     // Then:
     assert_ne!(before, after);
+}
+
+/// Dropping a forecast fixture closes its listener.
+/// Given: a running local forecast endpoint.
+/// When: its owner drops it.
+/// Then: a new connection to that endpoint fails.
+/// Why it matters: rendering tests create many forecasts in one test process.
+#[test]
+fn dropping_the_forecast_fixture_closes_its_listener() {
+    // Given:
+    let server = serve("200 OK", "{}");
+    let address = server.base.trim_start_matches("http://").to_owned();
+    let connection = std::net::TcpStream::connect(&address).unwrap();
+    drop(connection);
+    // When:
+    drop(server);
+    // Then:
+    assert!(std::net::TcpStream::connect(address).is_err());
 }
