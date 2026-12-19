@@ -180,7 +180,7 @@ impl Scene for Weather {
                 buf,
             ),
         }
-        let top = area.y + area.height.min(2) / 2;
+        let top = area.y + u16::from(area.height > 2);
         let bottom = area.y + area.height - 1;
         let mut status = report.status(location);
         if let Some(reason) = &self.failure {
@@ -202,5 +202,51 @@ impl Scene for Weather {
         self.palette = palette;
         self.sky.repaint(palette);
         true
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::{
+        theme,
+        weather::{Location, parse},
+    };
+    use rand::SeedableRng;
+
+    /// A short pane shows the report and credit.
+    /// Given: two rows and a clear weather report.
+    /// When: the scene renders.
+    /// Then: the conditions and credit occupy separate rows.
+    /// Why it matters: the credit can hide the temperature.
+    #[test]
+    fn two_rows_show_weather_and_credit() {
+        // Given:
+        let area = Rect::new(0, 0, 80, 2);
+        let location = Location::new(1.0, 2.0).unwrap();
+        let mut scene = Weather::new(
+            Rng::seed_from_u64(7),
+            &theme::ROSE_PINE,
+            Some(Source::new(crate::weather::OPEN_METEO, location)),
+        );
+        let report = parse(
+            r#"{"current":{"weather_code":0,"temperature_2m":7,"wind_speed_10m":2,"is_day":1}}"#,
+        )
+        .unwrap();
+        scene.report = Some((report, Instant::now()));
+
+        // When:
+        let mut shown = Buffer::empty(area);
+        scene.render(area, &mut shown);
+
+        // Then:
+        let row = |y| {
+            (0..area.width)
+                .map(|x| shown[(x, y)].symbol())
+                .collect::<String>()
+        };
+        assert!(row(0).contains("clear sky · 7 °C"));
+        assert!(row(1).contains(CREDIT));
     }
 }

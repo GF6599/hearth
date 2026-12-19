@@ -1294,3 +1294,28 @@ fn minus_between_a_phase_end_and_the_next_tick_turns_the_glass() {
     let (top, _) = sand_in(&render(&scene, AREA, AREA), AREA, BREAK_SAND);
     assert!(top > total * 9 / 10, "{top} of {total} in the top");
 }
+
+/// A small pane keeps the active break.
+/// Given: thirty seconds have passed in a five-minute break.
+/// When: future breaks become ten minutes and the pane grows.
+/// Then: the current break has four and a half minutes left.
+/// Why it matters: a resize must not extend the running break.
+#[test]
+fn small_pane_preserves_the_current_break() {
+    // Given:
+    let (mut scene, now) = hourglass(7);
+    let small = Rect::new(0, 0, 6, 3);
+    scene.tick(small);
+    now.set(WORK + Duration::from_secs(30));
+    scene.tick(small);
+
+    // When:
+    scene.set_lengths(Lengths {
+        r#break: Duration::from_secs(600),
+        ..Lengths::DEFAULT
+    });
+    scene.tick(AREA);
+
+    // Then:
+    assert_eq!(status_of(&scene, AREA), "break 1/4 · 4:30 left");
+}

@@ -60,12 +60,16 @@ fn end(lines: &[&str], start: usize) -> usize {
         if trimmed.is_empty() {
             continue;
         }
-        if indentation(line) == indent && trimmed.split_whitespace().next() == Some("where") {
+        let depth = indentation(line);
+        if depth < indent {
+            break;
+        }
+        if depth == indent && trimmed.split_whitespace().next() == Some("where") {
             constraints = true;
             last = index;
             continue;
         }
-        if indentation(line) > indent {
+        if depth > indent {
             last = index;
             continue;
         }

@@ -16,7 +16,6 @@ pub const FILL_PERCENT: usize = 60;
 const TURN_ODDS: u32 = 10;
 
 const COLUMNS_PER_PIPE: u16 = 40;
-const MOST_PIPES: usize = 6;
 
 /// Each pipe lays this many cells for each this many ticks.
 const STEPS: (u32, u32) = (3, 2);
@@ -204,7 +203,9 @@ impl Pipes {
         if width == 0 || height == 0 {
             return;
         }
-        let count = usize::from(width / COLUMNS_PER_PIPE).clamp(1, MOST_PIPES);
+        // A wrap needs a colour that no pipe currently uses.
+        let capacity = self.colours.len().saturating_sub(1).max(1);
+        let count = usize::from(width / COLUMNS_PER_PIPE).clamp(1, capacity);
         for _ in 0..count {
             let pipe = self.spawn();
             self.pipes.push(pipe);
@@ -226,18 +227,14 @@ impl Pipes {
     /// A colour that no live pipe shows, and not `old`, while the roles
     /// allow.
     fn free_colour(&mut self, old: Option<Color>) -> Color {
-        let taken: Vec<Color> = self.pipes.iter().map(|pipe| pipe.colour).collect();
-        let fresh = |colour: &&Color| Some(**colour) != old;
-        let mut choices: Vec<Color> = self
+        let choices: Vec<_> = self
             .colours
             .iter()
-            .filter(fresh)
-            .filter(|colour| !taken.contains(colour))
             .copied()
+            .filter(|&colour| {
+                Some(colour) != old && !self.pipes.iter().any(|pipe| pipe.colour == colour)
+            })
             .collect();
-        if choices.is_empty() {
-            choices = self.colours.iter().filter(fresh).copied().collect();
-        }
         match choices.len() {
             0 => self.colours[0],
             count => choices[self.rng.random_range(0..count)],
