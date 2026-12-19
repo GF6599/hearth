@@ -416,6 +416,10 @@ impl SceneKind {
         }
     }
 
+    pub(crate) fn uses_repository(self) -> bool {
+        matches!(self, Self::Typing | Self::River)
+    }
+
     pub fn slot(self) -> usize {
         self as usize
     }

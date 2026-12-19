@@ -3,13 +3,19 @@
 mod repo;
 
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::num::NonZero;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use clap::Parser;
+use hearth::cli::Cli;
+use hearth::config::Config;
+use ratatui::{buffer::Buffer, layout::Rect};
 use repo::repository;
 
 /// A folder for `XDG_CONFIG_HOME` that holds `config` as hearth's file, or
@@ -451,4 +457,205 @@ fn river_accepts_document_history() {
     // Then:
     fs::remove_dir_all(repo).unwrap();
     assert!(stderr.contains("cannot open the terminal"), "{stderr}");
+}
+
+/// An unrelated scene starts without its configured checkout.
+/// Given: a local checkout that no longer exists.
+/// When: Fire starts without a terminal.
+/// Then: startup reaches the terminal and Typing still diagnoses the checkout.
+/// Why it matters: moving a checkout must not disable every scene.
+#[test]
+fn only_repository_scenes_require_the_checkout_at_startup() {
+    // Given:
+    let settings = Some("repo = \"./missing-hearth-checkout\"\n");
+
+    // When:
+    let (_, fire) = run(&["fire"], &config_home("independent", settings));
+    let (_, typing) = run(&["typing"], &config_home("dependent", settings));
+
+    // Then:
+    assert!(fire.contains("cannot open the terminal"), "{fire}");
+    assert!(typing.contains("missing-hearth-checkout"), "{typing}");
+}
+
+/// Switching to Typing opens the selected checkout.
+/// Given: the picker starts before a checkout exists.
+/// When: the checkout appears and the user selects Typing.
+/// Then: the pane shows its function.
+/// Why it matters: a delayed read must use the requested source.
+#[test]
+fn typing_reads_the_checkout_on_selection() {
+    // Given:
+    let dir = tempfile::tempdir().unwrap();
+    let checkout = dir.path().join("source");
+    let cli = Cli::parse_from(["hearth", "--repo", checkout.to_str().unwrap()]);
+    let mut app = cli.start(&Config::default()).unwrap();
+    let origin = repository("on-selection", &[("book.rs", "fn read_book() {}\n")]);
+    fs::rename(origin, checkout).unwrap();
+
+    // When:
+    app.start_search();
+    for c in "typing".chars() {
+        app.type_in_search(c);
+    }
+    app.start_selected();
+    let area = Rect::new(0, 0, 100, 30);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let shown = loop {
+        app.tick(area);
+        let mut buffer = Buffer::empty(area);
+        app.render(area, &mut buffer);
+        let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
+        if text.contains("read_book") || Instant::now() > deadline {
+            break text;
+        }
+        thread::sleep(Duration::from_millis(5));
+    };
+
+    // Then:
+    assert!(
+        shown.contains("book.rs") && shown.contains("read_book"),
+        "{shown}"
+    );
+}
+
+/// Opens the picker on `repo` in a terminal of 100 by 30, and selects
+/// Typing, so hearth clones `repo` behind its screen. A tool in `tools`
+/// comes before the one on the path.
+fn typing_from(repo: &str, home: &Path, tools: &Path, screen: &Path) -> Child {
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let tools = std::iter::once(tools.to_path_buf());
+    let search = std::env::join_paths(tools.chain(std::env::split_paths(&inherited))).unwrap();
+    let sized = "stty rows 30 cols 100 && exec \"$0\" \"$@\"";
+    let mut hearth = in_terminal(&[
+        "sh",
+        "-c",
+        sized,
+        env!("CARGO_BIN_EXE_hearth"),
+        "--repo",
+        repo,
+    ])
+    .current_dir(home)
+    .env("XDG_CONFIG_HOME", home)
+    .env("XDG_CACHE_HOME", home)
+    .env("PATH", search)
+    .env("GIT_CONFIG_GLOBAL", "/dev/null")
+    .env_remove("GIT_SSH")
+    .env_remove("GIT_SSH_COMMAND")
+    .env_remove("SSH_ASKPASS_REQUIRE")
+    .stdin(Stdio::piped())
+    .stdout(fs::File::create(screen).unwrap())
+    .spawn()
+    .unwrap();
+    // A key sent before hearth owns the terminal reads Enter as a newline.
+    let end_of_frame = b"\x1b[?2026l";
+    assert!(within_ten_seconds(|| {
+        let shown = fs::read(screen).unwrap();
+        shown
+            .windows(end_of_frame.len())
+            .any(|bytes| bytes == end_of_frame)
+    }));
+    let keys = hearth.stdin.as_mut().unwrap();
+    keys.write_all(b"/typing\r").unwrap();
+    hearth
+}
+
+/// Polls `done` until it holds or ten seconds pass, and says which.
+fn within_ten_seconds(mut done: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        if Instant::now() > deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    true
+}
+
+/// A quit stops the clone behind the screen and takes its files with it.
+/// Given: a git server that accepts a connection and never answers.
+/// When: hearth clones from it for Typing, and `q` quits hearth.
+/// Then: git closes its connection, and the cache keeps no partial clone.
+/// Why it matters: a clone that outlives hearth downloads a repository
+/// nobody waits for and leaves it in the cache for good.
+#[test]
+fn a_quit_stops_the_clone_behind_the_screen() {
+    // Given:
+    let home = config_home("quit-clone", Some("sound = false\n"));
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    server.set_nonblocking(true).unwrap();
+    let address = format!("git://{}/owner/name", server.local_addr().unwrap());
+
+    // When:
+    let mut hearth = typing_from(&address, &home, &home, &home.join("screen"));
+    let mut connection = None;
+    within_ten_seconds(|| {
+        connection = server.accept().ok().map(|(stream, _)| stream);
+        connection.is_some()
+    });
+    hearth.stdin.take().unwrap().write_all(b"q").unwrap();
+    let quit = within_ten_seconds(|| hearth.try_wait().unwrap().is_some());
+    let _ = hearth.kill();
+
+    // Then:
+    let mut connection = connection.expect("git never connected");
+    assert!(quit, "hearth did not quit on q");
+    connection.set_nonblocking(false).unwrap();
+    connection
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let closed = connection.read_to_end(&mut Vec::new());
+    assert!(closed.is_ok(), "git still runs: {closed:?}");
+    let left: Vec<_> = fs::read_dir(home.join("hearth"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .filter(|name| name.to_string_lossy().starts_with(".fetch-"))
+        .collect();
+    let _ = fs::remove_dir_all(&home);
+    assert!(left.is_empty(), "{left:?}");
+}
+
+/// A clone behind the screen fails when ssh has a question.
+/// Given: an ssh that asks on the terminal, unless `SSH_ASKPASS_REQUIRE`
+/// sends its questions to a program.
+/// When: hearth clones from an ssh address for Typing.
+/// Then: the pane says the clone failed, and no question reaches the screen.
+/// Why it matters: ssh opens the terminal itself, so its question lands on
+/// the frame and takes the keys meant for hearth.
+#[test]
+fn a_clone_behind_the_screen_asks_nothing_on_the_terminal() {
+    // Given:
+    let home = config_home("ssh-clone", Some("sound = false\n"));
+    let bin = home.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let ssh = bin.join("ssh");
+    let script = "#!/bin/sh\n[ \"$SSH_ASKPASS_REQUIRE\" = force ] || printf 'PASSPHRASE?' > /dev/tty\nexit 255\n";
+    fs::write(&ssh, script).unwrap();
+    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
+    let address = "git@example.invalid:owner/name.git";
+
+    // When:
+    let raw = home.join("screen");
+    let [rows, columns] = [30, 100].map(|cells| NonZero::new(cells).unwrap());
+    let mut hearth = typing_from(address, &home, &bin, &raw);
+    let mut shown = String::new();
+    let failed = within_ten_seconds(|| {
+        let mut terminal = vt100::Parser::new(rows, columns, 0);
+        terminal.process(&fs::read(&raw).unwrap());
+        shown = terminal.screen().contents();
+        shown.contains("cannot clone repository")
+    });
+    hearth.stdin.take().unwrap().write_all(b"q").unwrap();
+    let quit = within_ten_seconds(|| hearth.try_wait().unwrap().is_some());
+    let _ = hearth.kill();
+    let written = String::from_utf8_lossy(&fs::read(&raw).unwrap()).into_owned();
+    let _ = fs::remove_dir_all(&home);
+
+    // Then:
+    assert!(failed, "{shown}");
+    assert!(quit, "hearth did not quit on q");
+    assert!(
+        !written.contains("PASSPHRASE?"),
+        "ssh asked on the terminal"
+    );
 }

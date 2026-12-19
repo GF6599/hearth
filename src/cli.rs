@@ -1,14 +1,14 @@
 use std::io;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Parser;
 
 use crate::app::App;
-use crate::config::{self, Config};
+use crate::config::Config;
 use crate::corpus::Corpus;
 use crate::scene::SceneKind;
+use crate::scenes::typing;
 use crate::weather::{self, LATITUDE, LONGITUDE, Location};
 
 #[derive(Debug, Parser)]
@@ -80,12 +80,27 @@ impl Cli {
         App::configured(self.scene.or(config.scene), self.seed(), corpus, &config)
     }
 
-    /// The source files for the typing scene and the place the river reads
-    /// its history from.
-    /// A clone happens on the first run for an address, with one line on
-    /// stderr before the terminal opens, and the cache serves every run
-    /// after. With no repository chosen, the typing scene types hearth's
-    /// own source and the river draws the current directory's history.
+    pub fn start(&self, config: &Config) -> io::Result<App> {
+        let scene = self.scene.or(config.scene);
+        if let Some(repo) = self.repo(config)
+            && !scene.is_some_and(SceneKind::uses_repository)
+        {
+            return Ok(self
+                .app(config, Arc::default())
+                .defer_repository(repo.to_owned()));
+        }
+        let corpus = self.corpus(config)?;
+        if scene == Some(SceneKind::Typing) && self.repo(config).is_some() {
+            if corpus.is_empty() {
+                return Err(io::Error::other("that repository has no text file to type"));
+            }
+            if !typing::has_snippet(&corpus) {
+                return Err(io::Error::other("that repository has no function to type"));
+            }
+        }
+        Ok(self.app(config, Arc::new(corpus)))
+    }
+
     pub fn corpus(&self, config: &Config) -> io::Result<Corpus> {
         let Some(repo) = self.repo(config) else {
             let corpus = Corpus::embedded();
@@ -94,32 +109,6 @@ impl Cli {
                 Err(_) => corpus,
             });
         };
-        let path = Path::new(repo);
-        if path.is_dir() {
-            return Corpus::from_checkout(path);
-        }
-        if path.is_absolute() || path.starts_with(".") || path.starts_with("..") {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                format!("local checkout is not a directory: {repo}"),
-            ));
-        }
-        let address = clone_address(repo);
-        let cache = config::xdg_dir("XDG_CACHE_HOME", ".cache").ok_or_else(|| {
-            io::Error::other("a remote repository needs an absolute XDG_CACHE_HOME or HOME")
-        })?;
-        Corpus::cloned(&address, &cache)
-    }
-}
-
-/// `owner/name` means GitHub. Anything with a scheme or an `@` is used as
-/// given.
-fn clone_address(repo: &str) -> String {
-    let bare = !repo.contains("://") && !repo.contains('@');
-    let two_parts = repo.split('/').filter(|part| !part.is_empty()).count() == 2;
-    if bare && two_parts {
-        format!("https://github.com/{}.git", repo.trim_matches('/'))
-    } else {
-        repo.to_string()
+        crate::corpus::read_repository(repo)
     }
 }

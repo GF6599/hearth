@@ -89,7 +89,7 @@ hearth weather --latitude 59.91 --longitude 10.75
 
 The flags come before the `[weather]` table of the config file, and each needs the other. When you choose the weather with no place, on the command line or in the picker, a box over the scene asks for one: type the latitude, Tab to the longitude, and Enter saves both to `[weather]` and keeps the file's comments. A place out of range stays in the box with the reason. Esc leaves the box, and `e` opens it again, also to change a place that is set. Tab from another scene passes the weather without the box. The place goes to Open-Meteo with each read, and the box says so.
 
-A GitHub repository or a clone address is cloned once, with its last 500 commits, into `~/.cache/hearth` (or `$XDG_CACHE_HOME/hearth`), with one line on stderr before the terminal opens. Every later run reads the cache, so the scene starts without a network. Only tracked text files under 64 KiB are read, so an ignored or untracked file never shows. Starting Typing requires a function in one of those files. River can show the history of a documentation-only or binary-only repository.
+A GitHub repository or a clone address is cloned once, with its last 500 commits, into `~/.cache/hearth` (or `$XDG_CACHE_HOME/hearth`). Starting Typing or River checks the configured repository before the terminal opens. Other scenes load it in the background when a Typing or River pane or preview first appears. Every later run reads the cache, so the scene starts without a network. Only tracked text files under 64 KiB are read, so an ignored or untracked file never shows. Starting Typing requires a function in one of those files. River can show the history of a documentation-only or binary-only repository.
 
 ### Config file
 
