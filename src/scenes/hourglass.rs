@@ -957,6 +957,11 @@ impl Scene for Hourglass {
     }
 
     fn set_lengths(&mut self, lengths: Lengths) {
+        // A hidden pane can cross a phase boundary between ticks.
+        let active = self.running();
+        if active.start != self.phase.start {
+            self.start(active);
+        }
         self.lengths = lengths;
     }
 
