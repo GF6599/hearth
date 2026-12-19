@@ -9,6 +9,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use sha2::{Digest, Sha256};
@@ -31,6 +32,7 @@ const TAB: &str = "    ";
 pub struct SourceFile {
     pub path: String,
     pub text: String,
+    pub(crate) longest: OnceLock<usize>,
 }
 
 #[derive(Debug, Default)]
@@ -60,6 +62,7 @@ impl Corpus {
                 let text = normalised(&text);
                 (!text.trim().is_empty()).then(|| SourceFile {
                     path: normalised(&path),
+                    longest: OnceLock::new(),
                     text,
                 })
             })
