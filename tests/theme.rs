@@ -5,14 +5,18 @@ mod palette;
 
 use std::sync::Arc;
 
+use clap::Parser;
 use crossterm::event::KeyCode;
 use hearth::app::App;
+use hearth::cli::Cli;
+use hearth::config::Config;
 use hearth::corpus::Corpus;
-use hearth::scene::SceneKind;
+use hearth::scene::{ALL, SceneKind};
 use hearth::theme::{self, Palette};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
+use std::fs;
 
 use palette::colours;
 
@@ -192,4 +196,43 @@ fn t_names_the_new_theme_in_the_notice() {
     let (name, _) = theme::THEMES[1];
     let top = row(&frame(&mut app, 1), 0);
     assert!(top.contains(name), "{top:?}");
+}
+
+/// Every scene and the picker use the configured palette.
+/// Given: a file naming each non-default theme.
+/// When: the picker and every scene render under that theme.
+/// Then: the frames have no foreign palette or missing foreground or background.
+/// Why it matters: a retained dark surface can hide text on a light theme.
+#[test]
+fn a_theme_in_the_file_colours_every_scene_and_the_picker() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("config.toml");
+    let corpus = Arc::new(Corpus::embedded());
+    for &(name, palette) in &theme::THEMES[1..] {
+        // Given:
+        fs::write(&path, format!("theme = \"{name}\"\n")).unwrap();
+        let config = Config::load(&path).unwrap();
+        let foreign = left_behind(&theme::ROSE_PINE, palette);
+        for scene in std::iter::once(None).chain(ALL.iter().copied().map(Some)) {
+            // When:
+            let cli = Cli::parse_from(
+                ["hearth", "--seed", "7"]
+                    .into_iter()
+                    .chain(scene.map(SceneKind::name)),
+            );
+            let mut app = cli.app(&config, Arc::clone(&corpus));
+            let shown = frame(&mut app, 40);
+
+            // Then:
+            let case = format!("{name} {scene:?}");
+            assert_none_of(&shown, &foreign, &case);
+            for position in AREA.positions() {
+                let cell = &shown[position];
+                assert_ne!(cell.bg, Color::Reset, "terminal bg {case} at {position:?}");
+                if !cell.symbol().trim().is_empty() {
+                    assert_ne!(cell.fg, Color::Reset, "terminal fg {case} at {position:?}");
+                }
+            }
+        }
+    }
 }
