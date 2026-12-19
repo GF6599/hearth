@@ -654,30 +654,31 @@ type CarAhead = (usize, usize, usize, usize);
 /// gold pixels that touch, diagonals included, because a gap in rows cannot
 /// tell a car's window from the road between two cars a cell apart.
 fn cars_ahead(rows: &[Vec<Color>]) -> Vec<CarAhead> {
-    let mut left: Vec<(usize, usize)> = rows
+    let mut gold: Vec<Vec<bool>> = rows
         .iter()
-        .enumerate()
-        .flat_map(|(y, row)| {
-            row.iter()
-                .enumerate()
-                .filter(|(_, colour)| **colour == PALETTE.gold)
-                .map(move |(x, _)| (x, y))
-        })
+        .map(|row| row.iter().map(|c| *c == PALETTE.gold).collect())
         .collect();
     let mut cars = Vec::new();
-    while let Some(start) = left.pop() {
-        let mut car = (start.1, start.1, start.0, start.0);
-        let mut open = vec![start];
-        while let Some((x, y)) = open.pop() {
-            car = (car.0.min(y), car.1.max(y), car.2.min(x), car.3.max(x));
-            let (touching, rest): (Vec<_>, Vec<_>) =
-                left.into_iter().partition(|(other_x, other_y)| {
-                    x.abs_diff(*other_x) <= 1 && y.abs_diff(*other_y) <= 1
-                });
-            open.extend(touching);
-            left = rest;
+    let mut open = Vec::new();
+    for y in 0..gold.len() {
+        for x in 0..gold[y].len() {
+            if !std::mem::take(&mut gold[y][x]) {
+                continue;
+            }
+            let mut car = (y, y, x, x);
+            open.push((x, y));
+            while let Some((x, y)) = open.pop() {
+                car = (car.0.min(y), car.1.max(y), car.2.min(x), car.3.max(x));
+                for ny in y.saturating_sub(1)..=(y + 1).min(gold.len() - 1) {
+                    for nx in x.saturating_sub(1)..=(x + 1).min(gold[ny].len() - 1) {
+                        if std::mem::take(&mut gold[ny][nx]) {
+                            open.push((nx, ny));
+                        }
+                    }
+                }
+            }
+            cars.push(car);
         }
-        cars.push(car);
     }
     cars.sort_unstable();
     cars
