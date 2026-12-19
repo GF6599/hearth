@@ -1,5 +1,9 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
+mod events;
+mod frames;
+use crossterm::event::KeyCode;
+use std::fs;
 mod pixels;
 
 use std::io::{BufRead, BufReader, Write};
@@ -2045,4 +2049,80 @@ fn dropping_the_forecast_fixture_closes_its_listener() {
     drop(server);
     // Then:
     assert!(std::net::TcpStream::connect(address).is_err());
+}
+
+/// Saving a location loads its forecast and the view key changes the picture.
+/// Given: an emblem preference with comments and no location.
+/// When: the user enters Oslo, switches to the sky and back, then edits the place.
+/// Then: the request, saved preferences and rendered picture agree.
+/// Why it matters: storing a setting alone can leave the visible pane unchanged.
+#[test]
+fn a_weather_with_no_place_asks_for_one_and_saves_it() {
+    // Given:
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    fs::write(
+        &path,
+        "# my settings\n[weather]\n# how it looks\nview = \"emblem\"\n",
+    )
+    .unwrap();
+    let config = Config::load(&path).unwrap();
+    let server = serve("200 OK", &current(0, 7.0, 1.0));
+    let mut app = App::configured(
+        Some(SceneKind::Weather),
+        7,
+        Arc::new(Corpus::default()),
+        &config,
+    )
+    .saving_to(path.clone())
+    .reading_weather_from(Box::leak(server.base.clone().into_boxed_str()));
+    let picture = |app: &App| frames::app_frame(app, AREA);
+    let prompt = picture(&app);
+    assert!(shows(&prompt, "› latitude"));
+    assert!(shows(&prompt, "sent to Open-Meteo to read the"));
+
+    // When:
+    events::send(&mut app, events::typed("59.91"));
+    events::send(&mut app, vec![events::tab()]);
+    events::send(&mut app, events::typed("10.75"));
+    events::send_keys(&mut app, &[KeyCode::Enter]);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !shows(&picture(&app), "clear sky") {
+        assert!(Instant::now() < deadline, "forecast did not arrive");
+        app.tick(AREA);
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    // Then:
+    let icon = picture(&app);
+    assert!(!shows(&icon, "› "));
+    let saved = fs::read_to_string(&path).unwrap();
+    for kept in ["# my settings", "# how it looks", "view = \"emblem\""] {
+        assert!(saved.contains(kept), "no {kept:?} in {saved:?}");
+    }
+    let reloaded = Config::load(&path).unwrap();
+    assert_eq!(reloaded.location, Some(oslo()));
+    assert_eq!(reloaded.view, View::Emblem);
+    let request = server
+        .requests
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
+    assert!(
+        request.contains("latitude=59.91&longitude=10.75"),
+        "{request}"
+    );
+
+    // And:
+    events::send(&mut app, vec![events::letter('w')]);
+    let sky = picture(&app);
+    events::send(&mut app, vec![events::letter('w')]);
+    let restored = picture(&app);
+    let landscape = usize::from(AREA.width) * 2..;
+    assert_ne!(
+        icon.content[landscape.clone()],
+        sky.content[landscape.clone()]
+    );
+    assert_eq!(icon.content[landscape.clone()], restored.content[landscape]);
+    events::send(&mut app, vec![events::letter('e')]);
+    assert!(shows(&picture(&app), "› latitude    59.91"));
 }

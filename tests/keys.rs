@@ -269,15 +269,15 @@ fn a_name_match_comes_before_a_summary_match() {
 
     // Then:
     let names = listed(&app);
-    let by_name = |name: &String| {
-        let mut letters = name.chars();
-        "ri".chars().all(|wanted| letters.any(|c| c == wanted))
+    let position = |scene: &str| {
+        names
+            .iter()
+            .position(|name| name == scene)
+            .unwrap_or_else(|| panic!("{scene} missing from {names:?}"))
     };
-    let first_summary = names.iter().position(|name| !by_name(name));
-    let last_name = names.iter().rposition(by_name);
-    assert!(last_name.is_some(), "{names:?}");
-    if let (Some(first_summary), Some(last_name)) = (first_summary, last_name) {
-        assert!(last_name < first_summary, "{names:?}");
+    let summary = position("fire");
+    for name in ["drive", "river", "matrix", "aquarium", "murmuration"] {
+        assert!(position(name) < summary, "{names:?}");
     }
 }
 

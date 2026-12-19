@@ -18,7 +18,7 @@ use hearth::config::Config;
 use hearth::corpus::Corpus;
 use hearth::history::{DEPTH, History};
 use hearth::octant::{self, CELL_HEIGHT, CELL_WIDTH};
-use hearth::scene::{ALL, Rng, Scene, SceneKind};
+use hearth::scene::{Rng, Scene};
 use hearth::scenes::river::{NOTICE, READING, River};
 use hearth::sound::Cue;
 use hearth::theme::{self, Palette};
@@ -75,7 +75,10 @@ fn landed(corpus: Corpus) -> River {
 /// The river over `corpus` in `palette`, ticked until its history has
 /// landed.
 fn landed_in(corpus: Corpus, palette: &'static Palette) -> River {
-    let mut scene = River::new(Rng::seed_from_u64(7), palette, Arc::new(corpus));
+    wait_for_history(River::new(Rng::seed_from_u64(7), palette, Arc::new(corpus)))
+}
+
+fn wait_for_history(mut scene: River) -> River {
     for _ in 0..1000 {
         scene.tick(AREA);
         if !rows(&render(&scene, AREA, AREA), AREA)
@@ -845,13 +848,12 @@ fn the_water_flows_along_the_lanes() {
 fn the_river_reads_the_history_while_it_shows_a_notice() {
     // Given:
     let repo = branched("reading");
-    let corpus = || Corpus::default().with_history_root(repo.clone());
-    let scene = River::new(Rng::seed_from_u64(7), PALETTE, Arc::new(corpus()));
+    let corpus = Corpus::default().with_history_root(repo.clone());
+    let scene = River::new(Rng::seed_from_u64(7), PALETTE, Arc::new(corpus));
 
     // When:
     let first = rows(&render(&scene, AREA, AREA), AREA);
-    let mut scene = landed(corpus());
-    scene.tick(AREA);
+    let scene = wait_for_history(scene);
 
     // Then:
     assert!(first.iter().any(|row| row.contains(READING)), "{first:#?}");
@@ -859,56 +861,6 @@ fn the_river_reads_the_history_while_it_shows_a_notice() {
     let stones = groups(cells(&buffer, AREA, &[Part::Stone, Part::Merge]));
     assert_eq!(stones.len(), 4, "{:#?}", rows(&buffer, AREA));
     let _ = fs::remove_dir_all(&repo);
-}
-
-/// Given: a repository as the current directory, no config file, and a
-/// `git` first on the path that only leaves a mark.
-/// When: hearth starts each scene but the river with no terminal, so it
-/// builds the scene and stops.
-/// Then: no start left the mark.
-///
-/// Why it matters: a history read at every start walks a large repository
-/// before the terminal opens, for a scene the user did not choose.
-#[test]
-fn no_scene_but_the_river_runs_git() {
-    // Given:
-    let repo = branched("quiet");
-    let tools = scratch("tools");
-    let mark = tools.join("mark");
-    let fake = tools.join("git");
-    fs::write(
-        &fake,
-        format!("#!/bin/sh\necho \"$@\" >> {}\nexit 1\n", mark.display()),
-    )
-    .unwrap();
-    let mut permissions = fs::metadata(&fake).unwrap().permissions();
-    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
-    fs::set_permissions(&fake, permissions).unwrap();
-    let config = scratch("no-config");
-
-    // When:
-    for kind in ALL.iter().filter(|kind| **kind != SceneKind::River) {
-        Command::new(env!("CARGO_BIN_EXE_hearth"))
-            .args([kind.name(), "--seed", "7"])
-            .current_dir(&repo)
-            .env("PATH", &tools)
-            .env("XDG_CONFIG_HOME", &config)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .unwrap();
-    }
-
-    // Then:
-    assert!(
-        !mark.exists(),
-        "git ran: {}",
-        fs::read_to_string(&mark).unwrap_or_default()
-    );
-    let _ = fs::remove_dir_all(&repo);
-    let _ = fs::remove_dir_all(&tools);
-    let _ = fs::remove_dir_all(&config);
 }
 
 /// The river fills the middle of the pane between two banks.

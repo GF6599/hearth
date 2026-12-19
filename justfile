@@ -32,10 +32,25 @@ lint:
 fmt:
     cargo fmt --all
 
-# Run the full test suite
+# Run the quick feedback suite
 [group('dev')]
 test:
-    cargo test --locked --all-targets
+    bash scripts/test.sh quick
+
+# Run the scene simulations and local forecast tests
+[group('dev')]
+test-visual:
+    bash scripts/test.sh visual
+
+# Check the recordings and mixer
+[group('dev')]
+test-audio:
+    bash scripts/test.sh audio
+
+# Include every target even when a new integration suite has no lane yet
+[group('dev')]
+test-all:
+    cargo test --locked --all-targets --no-fail-fast
 
 # Pinned, so a newer cargo-deny cannot change the verdict on one machine.
 cargo_deny := "0.20.2"
@@ -55,7 +70,7 @@ deny:
 
 # Run the whole quality gate
 [group('dev')]
-check: lint test deny
+check: lint test-all deny
     cargo fmt --all -- --check
 
 # Build the release binary in dist/, with an ad hoc signature on macOS

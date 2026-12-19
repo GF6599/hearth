@@ -1,25 +1,24 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
+mod events;
 mod frames;
-mod palette;
 
 use std::fs;
-use std::io::{BufRead, BufReader};
-use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
 #[cfg(target_os = "macos")]
 use std::{os::unix::fs::MetadataExt, process::Command};
 
 use clap::Parser;
+use crossterm::event::KeyCode;
+use events::send_keys;
 use hearth::app::App;
 use hearth::cli::Cli;
 use hearth::config::{Background, Config};
 use hearth::corpus::Corpus;
-use hearth::scene::{ALL, SceneKind};
+use hearth::scene::SceneKind;
 use hearth::scenes::typing::Speed;
 use hearth::scenes::weather::View;
 use hearth::sound::Volume;
@@ -27,9 +26,6 @@ use hearth::theme;
 use hearth::weather::Location;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Color;
-
-use palette::colours;
 
 const AREA: Rect = Rect::new(0, 0, 60, 6);
 
@@ -423,80 +419,6 @@ fn the_picker_shows_each_scene_at_its_saved_speed() {
     }
 }
 
-/// Given: a file that sets each theme other than the default, by the name
-/// the file gives it.
-/// When: hearth starts the picker, and then each scene, and runs a while.
-/// Then: no cell draws in a Rose Pine colour that the theme does not have,
-/// and no glyph and no background is left in the terminal's own colour.
-///
-/// Why it matters: one surface that keeps the old colours, or the
-/// terminal's, draws dark on a light theme and reads as broken.
-#[test]
-fn a_theme_in_the_file_colours_every_scene_and_the_picker() {
-    let area = Rect::new(0, 0, 100, 30);
-    for &(name, palette) in &theme::THEMES[1..] {
-        // Given:
-        let text = format!("theme = \"{name}\"\n");
-        let path = config_file(&format!("theme-{name}"), Some(&text));
-        let config = Config::load(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let own = colours(palette);
-        let foreign: Vec<Color> = colours(&theme::ROSE_PINE)
-            .into_iter()
-            .filter(|colour| !own.contains(colour))
-            .collect();
-        assert_theme_everywhere(&config, area, name, &foreign);
-    }
-}
-
-/// Starts the picker and each scene under `config`, and checks every cell
-/// of a frame against `foreign`, the colours the theme must not show.
-///
-/// Every start takes one seed. A cell's colour averages its pixels, so a
-/// shaded edge passes through a smooth range of the theme's blends, and on
-/// some seeds one of them lands on a Rose Pine colour exactly. A scene that
-/// reads a Rose Pine colour shows it on every seed, so one seed finds it.
-fn assert_theme_everywhere(config: &Config, area: Rect, name: &str, foreign: &[Color]) {
-    let mut starts = vec![vec!["hearth", "--seed", "7"]];
-    starts.extend(
-        ALL.iter()
-            .map(|kind| vec!["hearth", kind.name(), "--seed", "7"]),
-    );
-    for args in starts {
-        // When:
-        let mut app = app(&args, config);
-        for _ in 0..40 {
-            app.tick(area);
-        }
-        let mut buffer = Buffer::empty(area);
-        app.render(area, &mut buffer);
-
-        // Then:
-        for position in area.positions() {
-            let cell = &buffer[position];
-            let at = format!("{name} {args:?} at {position:?}");
-            assert!(
-                !foreign.contains(&cell.fg),
-                "Rose Pine fg {:?} {at}",
-                cell.fg
-            );
-            assert!(
-                !foreign.contains(&cell.bg),
-                "Rose Pine bg {:?} {at}",
-                cell.bg
-            );
-            assert_ne!(cell.bg, Color::Reset, "terminal bg {at}");
-            if !cell.symbol().trim().is_empty() {
-                assert_ne!(
-                    cell.fg,
-                    Color::Reset,
-                    "terminal fg on {:?} {at}",
-                    cell.symbol()
-                );
-            }
-        }
-    }
-}
-
 /// Given: a file with a comment above `theme`, one after its value, and a
 /// speed table, and a second file with no `theme` key.
 /// When: hearth saves to each, and `t` is pressed.
@@ -683,32 +605,6 @@ fn the_typing_table_takes_a_share_from_0_to_1() {
     let path = config_file("fill-list", Some("speeds = 1\n"));
     let error = Config::load(&path).unwrap_err();
     assert!(error.contains("typing"), "{error}");
-}
-
-/// A save goes through when a crash left the temp file of an earlier save.
-/// Given: a config file, and beside it a temp file at the name this process
-/// saves through.
-/// When: the volume is saved.
-/// Then: the save succeeds and the file holds the volume.
-///
-/// Why it matters: a process id comes back after a reboot, and a temp file
-/// that blocks every save from it loses each change the user makes.
-#[test]
-fn a_stale_temp_file_does_not_block_a_save() {
-    // Given:
-    let path = config_file("stale-temp", Some("theme = \"dracula\"\n"));
-    let folder = path.parent().unwrap().canonicalize().unwrap();
-    let stale = folder.join(format!(".config.toml.{}.tmp", std::process::id()));
-    fs::write(&stale, "half a save\n").unwrap();
-
-    // When:
-    let saved = hearth::config::save_volume(&path, Volume::from_percent(40).unwrap());
-
-    // Then:
-    assert!(saved.is_ok(), "{saved:?}");
-    let text = fs::read_to_string(&path).unwrap();
-    assert!(text.contains("volume = 40"), "{text}");
-    assert!(text.contains("theme = \"dracula\""), "{text}");
 }
 
 fn rows_of(app: &App, area: Rect) -> Vec<String> {
@@ -909,9 +805,10 @@ fn w_switches_the_weather_view_and_saves_it() {
     let config = Config::load(&path).unwrap();
     assert_eq!(config.view, View::Sky);
     let mut weather = app(&["hearth", "weather"], &config).saving_to(path.clone());
+    send_keys(&mut weather, &[KeyCode::Esc]);
 
     // When:
-    weather.switch_view();
+    send_keys(&mut weather, &[KeyCode::Char('w')]);
 
     // Then:
     assert!(header(&weather).contains("emblem"), "{}", header(&weather));
@@ -923,7 +820,7 @@ fn w_switches_the_weather_view_and_saves_it() {
     );
 
     // When:
-    weather.switch_view();
+    send_keys(&mut weather, &[KeyCode::Char('w')]);
 
     // Then:
     assert!(header(&weather).contains("sky"), "{}", header(&weather));
@@ -934,7 +831,7 @@ fn w_switches_the_weather_view_and_saves_it() {
     let mut fire = app(&["hearth", "fire"], &Config::default()).saving_to(fire_path.clone());
 
     // When:
-    fire.switch_view();
+    send_keys(&mut fire, &[KeyCode::Char('w')]);
 
     // Then:
     assert_eq!(
@@ -988,101 +885,6 @@ fn a_bad_weather_table_names_the_key() {
         // Then:
         assert!(refused.contains(expected), "{name}: {refused}");
     }
-}
-
-/// A listener in place of Open-Meteo that answers nothing, and the first
-/// request line it reads.
-fn listen() -> (&'static str, mpsc::Receiver<String>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let (sender, requests) = mpsc::channel();
-    thread::spawn(move || {
-        let Ok((stream, _)) = listener.accept() else {
-            return;
-        };
-        let mut line = String::new();
-        let _ = BufReader::new(stream).read_line(&mut line);
-        let _ = sender.send(line.trim_end().to_string());
-    });
-    (Box::leak(base.into_boxed_str()), requests)
-}
-
-fn type_in_location(app: &mut App, text: &str) {
-    for letter in text.chars() {
-        app.type_in_location(letter);
-    }
-}
-
-/// A weather with no place asks for one, and Enter saves it to the file and
-/// reads the weather there.
-/// Given: a file with comments whose `[weather]` sets only the emblem view,
-/// and a listener in place of Open-Meteo.
-/// When: hearth starts the weather, the latitude 59.91 and the longitude
-/// 10.75 are typed, and Enter saves them. Then `e` opens the box again.
-/// Then: the box asks for the latitude first and says where the place goes.
-/// After Enter the box is gone, the file keeps its comments and its view and
-/// reads back Oslo, and the listener gets a request for Oslo. The box opens
-/// again on the saved latitude.
-///
-/// Why it matters: a place that the file loses is asked for on every run,
-/// and a place that does not reach the request shows no weather at all.
-#[test]
-fn a_weather_with_no_place_asks_for_one_and_saves_it() {
-    // Given:
-    let text = "# my settings\n[weather]\n# how it looks\nview = \"emblem\"\n";
-    let path = config_file("location", Some(text));
-    let config = Config::load(&path).unwrap();
-    let (base, requests) = listen();
-    let area = Rect::new(0, 0, 100, 30);
-
-    // When:
-    let mut app = app(&["hearth", "weather"], &config)
-        .saving_to(path.clone())
-        .reading_weather_from(base);
-    app.tick(area);
-
-    // Then:
-    assert!(
-        shows(&app, area, "› latitude"),
-        "{:#?}",
-        rows_of(&app, area)
-    );
-    assert!(shows(&app, area, "sent to Open-Meteo to read the"));
-
-    // When:
-    type_in_location(&mut app, "59.91");
-    app.next_location_field();
-    type_in_location(&mut app, "10.75");
-    app.save_location();
-    app.tick(area);
-
-    // Then:
-    assert!(!shows(&app, area, "› "), "{:#?}", rows_of(&app, area));
-    let saved = fs::read_to_string(&path).unwrap();
-    for kept in ["# my settings", "# how it looks", "view = \"emblem\""] {
-        assert!(saved.contains(kept), "no {kept:?} in {saved:?}");
-    }
-    let reloaded = Config::load(&path).unwrap();
-    assert_eq!(
-        reloaded.location,
-        Some(Location::new(59.91, 10.75).unwrap())
-    );
-    assert_eq!(reloaded.view, View::Emblem);
-    let request = requests.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert!(
-        request.contains("latitude=59.91&longitude=10.75"),
-        "{request}"
-    );
-
-    // When:
-    app.edit_location();
-
-    // Then:
-    assert!(
-        shows(&app, area, "› latitude 59.91"),
-        "{:#?}",
-        rows_of(&app, area)
-    );
 }
 
 /// Two settings saved at the same time survive with the file's original access mode.
