@@ -197,6 +197,9 @@ The screen splits the way i3 does. `v` or `s` cuts the focused pane in two, and 
 ```sh
 just          # list every recipe
 just tools    # install cargo-deny once, at the version the gate uses
+just test     # quick feedback
+just test-visual  # extended scene simulations and local weather service tests
+just test-audio   # mixer and recording checks
 just check    # the quality gate: clippy, the tests, cargo deny, then a format check
 just demo     # record doc/demo.gif with vhs
 ```
