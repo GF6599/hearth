@@ -277,11 +277,9 @@ fn pipes_by_colour(buffer: &Buffer, palette: &Palette) -> Vec<(String, usize)> {
 }
 
 /// Each live pipe shows a colour that no other live pipe shows.
-/// Given: screens wide enough for two to five pipes, in every theme, at
-/// many seeds.
-/// When: the scene ticks once, so each pipe has drawn its first cell.
-/// Then: the cells show as many colours as there are pipes, unless the
-/// theme has fewer distinct colours for pipes than that.
+/// Given: narrow and wide panes across all themes.
+/// When: each pipe draws its first cell.
+/// Then: the live colours differ and a wrap has a spare colour.
 ///
 /// Why it matters: two or three pipes that draw their colours at random
 /// often share one, and a screen of pipes in one colour reads as one pipe.
@@ -289,18 +287,10 @@ fn pipes_by_colour(buffer: &Buffer, palette: &Palette) -> Vec<(String, usize)> {
 fn each_live_pipe_shows_its_own_colour() {
     for (name, palette) in theme::THEMES {
         // Given:
-        let mut colours = vec![
-            palette.love,
-            palette.gold,
-            palette.rose,
-            palette.pine,
-            palette.foam,
-            palette.iris,
-        ];
-        colours.retain(|colour| *colour != palette.marker());
+        let mut colours = pipe_colours(palette);
         colours.sort_by_key(|colour| format!("{colour:?}"));
         colours.dedup();
-        for width in [80, 120, 160, 200] {
+        for width in [80, 120, 160, 200, 240] {
             let area = Rect::new(0, 0, width, 30);
             for seed in 0..32 {
                 let mut scene = Pipes::new(Rng::seed_from_u64(seed), palette);
@@ -312,18 +302,14 @@ fn each_live_pipe_shows_its_own_colour() {
                 let buffer = render(&scene, area);
                 let pipes = pipes_by_colour(&buffer, palette);
                 let count: usize = pipes.iter().map(|(_, groups)| groups).sum();
-                if count <= colours.len() {
-                    assert!(
-                        pipes.iter().all(|(_, groups)| *groups == 1),
-                        "{name} width {width} seed {seed}: two pipes share a colour: {pipes:?}"
-                    );
-                } else {
-                    assert_eq!(
-                        pipes.len(),
-                        colours.len(),
-                        "{name} width {width} seed {seed}: a colour is left out: {pipes:?}"
-                    );
-                }
+                assert!(
+                    count > 0 && count < colours.len(),
+                    "{name} width {width} seed {seed}: no spare colour: {pipes:?}"
+                );
+                assert!(
+                    pipes.iter().all(|(_, groups)| *groups == 1),
+                    "{name} width {width} seed {seed}: two pipes share a colour: {pipes:?}"
+                );
             }
         }
     }
