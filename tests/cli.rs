@@ -2,6 +2,7 @@
 
 mod repo;
 
+use hearth::scene::{ALL, SceneKind};
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -186,6 +187,87 @@ fn in_terminal(args: &[&str]) -> Command {
         script.arg("/dev/null").args(args);
     }
     script
+}
+
+/// Only River asks Git for history.
+/// Given: a terminal with a Git command that records each invocation.
+/// When: each scene starts, displays a frame and quits.
+/// Then: only River invokes Git.
+/// Why it matters: an early terminal failure can hide a background read.
+#[test]
+fn no_scene_but_the_river_runs_git() {
+    // Given:
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let git = root.join("git");
+    fs::write(&git, "#!/bin/sh\necho run >> \"$CALLS\"\nexit 1\n").unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    let inherited = std::env::var_os("PATH").unwrap();
+    let search = std::env::join_paths(
+        std::iter::once(root.to_path_buf()).chain(std::env::split_paths(&inherited)),
+    )
+    .unwrap();
+    fs::create_dir(root.join("hearth")).unwrap();
+    fs::write(root.join("hearth/config.toml"), "sound = false\n").unwrap();
+
+    // When:
+    for kind in std::iter::once(&SceneKind::River)
+        .chain(ALL.iter().filter(|kind| **kind != SceneKind::River))
+    {
+        let calls = root.join(kind.name());
+        let output = root.join("screen");
+        let mut child = in_terminal(&[env!("CARGO_BIN_EXE_hearth"), kind.name(), "--seed", "7"])
+            .current_dir(root)
+            .env("PATH", &search)
+            .env("CALLS", &calls)
+            .env("XDG_CONFIG_HOME", root)
+            .stdin(Stdio::piped())
+            .stdout(fs::File::create(&output).unwrap())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut quiet = None;
+        let mut runs = 0;
+        loop {
+            let current = fs::read_to_string(&calls).map_or(0, |s| s.lines().count());
+            if runs != current {
+                runs = current;
+                quiet = None;
+            }
+            let end = b"\x1b[?2026l";
+            if quiet.is_none()
+                && (*kind != SceneKind::River || runs > 0)
+                && fs::read(&output)
+                    .unwrap()
+                    .windows(end.len())
+                    .any(|bytes| bytes == end)
+            {
+                quiet = Some(Instant::now());
+            }
+            if quiet.is_some_and(|since| since.elapsed() >= Duration::from_millis(200)) {
+                break;
+            }
+            if Instant::now() >= deadline || child.try_wait().unwrap().is_some() {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{kind:?} did not start");
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        child.stdin.take().unwrap().write_all(b"q").unwrap();
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("{kind:?} did not quit");
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        // Then:
+        assert!(child.wait().unwrap().success(), "{kind:?}");
+        assert_eq!(calls.exists(), *kind == SceneKind::River, "{kind:?}");
+    }
 }
 
 /// Given: a config file that sets a theme, and a `git` first on the path
