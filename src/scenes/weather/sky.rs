@@ -286,40 +286,15 @@ const SWAY_RATE: f32 = 2.3;
 /// The steps a share of a glow or a fade rounds to.
 const SHADE_STEPS: f32 = 64.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Look {
-    Clear,
-    Cloud,
-    Rain,
-    Snow,
-    Storm,
-    Wind,
-    Fog,
-}
-
-impl Look {
-    fn of(weather: Type) -> Self {
-        match weather {
-            Type::Clear => Look::Clear,
-            Type::Fog => Look::Fog,
-            Type::Rain => Look::Rain,
-            Type::Snow => Look::Snow,
-            Type::Storm => Look::Storm,
-            Type::Cloud => Look::Cloud,
-            Type::Wind => Look::Wind,
-        }
-    }
-
-    /// How much of the sun or the moon reaches the land.
-    fn light(self) -> f32 {
-        match self {
-            Look::Clear => 1.0,
-            Look::Cloud | Look::Wind => 0.6,
-            Look::Snow => 0.5,
-            Look::Rain => 0.4,
-            Look::Fog => 0.3,
-            Look::Storm => 0.25,
-        }
+/// Fraction of sunlight or moonlight that reaches the land.
+fn daylight(weather: Type) -> f32 {
+    match weather {
+        Type::Clear => 1.0,
+        Type::Cloud | Type::Wind => 0.6,
+        Type::Snow => 0.5,
+        Type::Rain => 0.4,
+        Type::Fog => 0.3,
+        Type::Storm => 0.25,
     }
 }
 
@@ -903,7 +878,7 @@ impl Sky {
     pub fn tick(&mut self, weather: Type) {
         self.ticks += 1;
         self.progress = 0.0;
-        self.snowed = if Look::of(weather) == Look::Snow {
+        self.snowed = if weather == Type::Snow {
             self.snowed + 1
         } else {
             0
@@ -942,82 +917,85 @@ impl Sky {
         } else {
             self.shades.night
         };
-        let look = Look::of(weather);
         let t = self.seconds();
-        let sky = match look {
-            Look::Clear => hours.clear,
-            Look::Cloud | Look::Wind => hours.cloudy,
-            Look::Rain => hours.rainy,
-            Look::Snow => hours.snowy,
-            Look::Storm => hours.stormy,
-            Look::Fog => hours.foggy,
+        let sky = match weather {
+            Type::Clear => hours.clear,
+            Type::Cloud | Type::Wind => hours.cloudy,
+            Type::Rain => hours.rainy,
+            Type::Snow => hours.snowy,
+            Type::Storm => hours.stormy,
+            Type::Fog => hours.foggy,
         };
         canvas.bands((h * FAR.0) as usize, &sky);
         let disc = (h * DISC).max(LEAST_DISC);
         let sun = (SUN.0 * w, SUN.1 * h);
         let moon = (MOON.0 * w, MOON.1 * h);
-        match (look, day) {
+        match (weather, day) {
             // The bank of clouds hides the sun and the moon.
-            (Look::Rain | Look::Snow | Look::Storm, _) => {}
-            (Look::Fog, true) => canvas.disc(sun, disc, hours.veiled),
-            (Look::Fog, false) => canvas.disc(moon, disc, hours.veiled),
+            (Type::Rain | Type::Snow | Type::Storm, _) => {}
+            (Type::Fog, true) => canvas.disc(sun, disc, hours.veiled),
+            (Type::Fog, false) => canvas.disc(moon, disc, hours.veiled),
             (_, true) => self.sun(&mut canvas, sun, disc, t),
-            (Look::Clear, false) => {
+            (Type::Clear, false) => {
                 self.stars(&mut canvas, t);
                 self.moon(&mut canvas, moon, disc);
                 self.shooting_star(&mut canvas, t);
             }
-            (Look::Cloud | Look::Wind, false) => self.moon(&mut canvas, moon, disc),
+            (Type::Cloud | Type::Wind, false) => self.moon(&mut canvas, moon, disc),
         }
         let [bank, lower] = &self.banks;
-        match look {
-            Look::Cloud => {
+        match weather {
+            Type::Cloud => {
                 for (layer, colours) in self.layers.iter().zip(hours.clouds) {
                     draw_layer(&mut canvas, layer, colours, t, 1.0, 0.0);
                 }
             }
-            Look::Rain => {
+            Type::Rain => {
                 for layer in [lower, bank] {
                     draw_layer(&mut canvas, layer, hours.rain_bank, t, 1.0, 0.0);
                 }
             }
-            Look::Snow => draw_layer(&mut canvas, bank, hours.snow_bank, t, 1.0, 0.0),
-            Look::Storm => {
+            Type::Snow => draw_layer(&mut canvas, bank, hours.snow_bank, t, 1.0, 0.0),
+            Type::Storm => {
                 for layer in [lower, bank] {
                     draw_layer(&mut canvas, layer, hours.storm_bank, t, STORM_HASTE, CHURN);
                 }
             }
-            Look::Wind => {
+            Type::Wind => {
                 for (layer, colours) in self.streaks.iter().zip(&hours.clouds[1..]) {
                     draw_layer(&mut canvas, layer, *colours, t, 1.0, 0.0);
                 }
             }
-            Look::Clear | Look::Fog => {}
+            Type::Clear | Type::Fog => {}
         }
-        if look == Look::Clear && day {
+        if weather == Type::Clear && day {
             self.birds(&mut canvas, t);
         }
         // Light from the left by day, where the sun is, and from the right
         // at night, where the moon is.
-        let light = if day { look.light() } else { -look.light() };
-        let land = if look == Look::Snow {
+        let light = if day {
+            daylight(weather)
+        } else {
+            -daylight(weather)
+        };
+        let land = if weather == Type::Snow {
             hours.snow_land
         } else {
             hours.land
         };
         let [ridge, far, near] = self.lines;
         // Fog hides the furthest ridge.
-        if look != Look::Fog {
+        if weather != Type::Fog {
             fill_below(&mut canvas, |x| ridge.at(x, w, h), land.ridge);
         }
-        self.fog(&mut canvas, look, hours.fog, 0, t);
+        self.fog(&mut canvas, weather, hours.fog, 0, t);
         let far_line = |x: f32| far.at(x, w, h);
         fill_below(&mut canvas, far_line, land.far);
         light_crest(&mut canvas, far_line, land.far_lit, light, FAR_RIM);
-        let windy = look == Look::Wind;
+        let windy = weather == Type::Wind;
         self.far_pines(&mut canvas, land, light, windy.then_some(t));
-        self.fog(&mut canvas, look, hours.fog, 1, t);
-        let lying = if look == Look::Snow {
+        self.fog(&mut canvas, weather, hours.fog, 1, t);
+        let lying = if weather == Type::Snow {
             self.lying(h)
         } else {
             0.0
@@ -1028,19 +1006,19 @@ impl Sky {
         self.grass(&mut canvas, land, windy.then_some(t));
         self.near_pines(&mut canvas, land, light, windy.then_some(t));
         self.cottage(&mut canvas, land, day, t);
-        self.fog(&mut canvas, look, hours.fog, 2, t);
-        match look {
-            Look::Rain => self.rain(&mut canvas, RAIN, hours, t),
-            Look::Snow => self.snow(&mut canvas, hours.flake, lying, t),
-            Look::Storm => {
+        self.fog(&mut canvas, weather, hours.fog, 2, t);
+        match weather {
+            Type::Rain => self.rain(&mut canvas, RAIN, hours, t),
+            Type::Snow => self.snow(&mut canvas, hours.flake, lying, t),
+            Type::Storm => {
                 self.strike(&mut canvas, t);
                 self.rain(&mut canvas, DOWNPOUR, hours, t);
             }
-            Look::Wind => {
+            Type::Wind => {
                 self.gusts(&mut canvas, hours.gust, t);
                 self.leaves(&mut canvas, hours.leaves, t);
             }
-            Look::Clear | Look::Cloud | Look::Fog => {}
+            Type::Clear | Type::Cloud | Type::Fog => {}
         }
         canvas.render(area, buf);
     }
@@ -1630,8 +1608,8 @@ impl Sky {
         }
     }
 
-    fn fog(&self, canvas: &mut Canvas, look: Look, colour: Color, depth: u8, t: f64) {
-        if look != Look::Fog {
+    fn fog(&self, canvas: &mut Canvas, weather: Type, colour: Color, depth: u8, t: f64) {
+        if weather != Type::Fog {
             return;
         }
         let (w, h) = (canvas.width(), canvas.height());
