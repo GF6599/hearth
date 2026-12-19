@@ -1804,3 +1804,19 @@ fn a_document_only_corpus_explains_the_empty_scene() {
     // Then:
     assert!((0..area.height).any(|y| row_text(&shown, y).contains("no function to type")));
 }
+
+/// Typing stops at the end of a method.
+/// Given: a final single-line method.
+/// When: Typing finishes the snippet.
+/// Then: only the method appears.
+/// Why it matters: an extra brace misrepresents the source.
+#[test]
+fn final_method_excludes_the_impl_brace() {
+    // Given:
+    let method = "fn answer() -> u32 { 42 }";
+    let code = format!("impl Example {{\n    {method}\n}}");
+    // When:
+    let shown = settled_file("lib.rs", &code, Rect::new(0, 0, 100, 30));
+    // Then:
+    assert_eq!(typed(&shown).trim(), method);
+}
