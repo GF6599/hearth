@@ -13,7 +13,7 @@ run *args:
 # Record doc/demo.gif from demo.tape
 [group('run')]
 demo:
-    cargo build --locked --release
+    cargo build --locked --release --target-dir target
     vhs demo.tape
 
 # Cut each sound recording from its CC0 preview on Freesound, with no
@@ -61,9 +61,9 @@ check: lint test deny
 # Build the release binary in dist/, with an ad hoc signature on macOS
 [group('deploy')]
 build:
-    cargo build --locked --release
+    cargo build --locked --release --target-dir target
     mkdir -p dist
-    cp target/release/hearth dist/
+    install -m 755 target/release/hearth dist/hearth
     if [[ "{{os()}}" == macos ]]; then codesign --force --sign - dist/hearth; fi
 
 # Install the dist binary to ~/self-made-bin/
