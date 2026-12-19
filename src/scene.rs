@@ -171,9 +171,8 @@ pub fn draw_notice(text: &str, area: Rect, palette: &Palette, buf: &mut Buffer) 
 }
 
 pub trait Scene {
-    /// Advances the scene by one tick, or by one frame for typing. The area
-    /// is the whole terminal, so a scene sizes its own state from it and a
-    /// resize needs no other signal.
+    /// Advances one tick in the current pane or preview area.
+    /// A change in area signals a resize.
     fn tick(&mut self, area: Rect);
 
     fn render(&self, area: Rect, buf: &mut Buffer);

@@ -190,7 +190,7 @@ While the typing scene types, it plays a recording of a mechanical keyboard at a
 
 ### Panes
 
-The screen splits the way i3 does. `v` or `s` cuts the focused pane in two, and the new half opens the picker, with the scene after the focused one marked. `Esc` in that picker takes the split back. A thin rule separates the panes, and gold marks at two corners show the focused one. `Tab`, `Shift-Tab`, `r`, `+`, `-` and `Esc` act on the focused pane only, and every other pane runs on. `x` gives a pane's area to the other half of its split. The last pane stays. Each split stays at half and half when the terminal changes size.
+The screen splits the way i3 does. `v` or `s` cuts the focused pane in two, and the new half opens the picker, with the scene after the focused one marked. `Esc` in that picker takes the split back. A thin rule separates the panes, and gold marks at two corners show the focused one. `Tab`, `Shift-Tab`, `r` and `Esc` act on the focused pane. `+` and `-` change the speed in all panes that run the same scene. On the hourglass, they change only the focused timer. `x` gives a pane's area to the other half of its split. The last pane stays. Each split stays at half and half when the terminal changes size.
 
 ## Development
 
@@ -201,7 +201,7 @@ just check    # the quality gate: clippy, the tests, cargo deny, then a format c
 just demo     # record doc/demo.gif with vhs
 ```
 
-Every scene is a module under `src/scenes/` that implements the `Scene` trait: `tick` advances one tick and `render` draws it. The app draws four frames a tick, about 60 frames a second, and a scene at 1× ticks once every four frames. A scene can glide between two ticks with `set_progress`, which gives it the share of the next tick it has run. The typing scene ticks once a frame. A scene takes its random source from the seed, so a test can assert one exact frame.
+Every scene is a module under `src/scenes/` that implements the `Scene` trait: `tick` advances one tick and `render` draws it. The app draws four frames a tick, about 60 frames a second, and a scene at 1× ticks once every four frames. A scene can glide between two ticks with `set_progress`, which gives it the share of the next tick it has run. Typing ticks once every four frames and uses its own keystroke rate. A scene takes its random source from the seed, so a test can assert one exact frame.
 
 ## License
 
