@@ -46,7 +46,7 @@ Each [release](https://github.com/GF6599/hearth/releases) also carries archives 
 From a clone, with the Rust toolchain that `rust-version` in `Cargo.toml` names, or a later one:
 
 ```sh
-cargo install --path .
+cargo install --locked --path .
 ```
 
 Or build and copy the binary to `~/self-made-bin/`:
