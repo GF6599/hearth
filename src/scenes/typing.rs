@@ -13,6 +13,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Widget};
+use unicode_width::UnicodeWidthStr;
 
 use crate::config::Background;
 use crate::corpus::{Corpus, SourceFile};
@@ -238,7 +239,11 @@ impl Typing {
         Self {
             rng,
             palette,
-            longest: vec![None; corpus.files().len()],
+            longest: corpus
+                .files()
+                .iter()
+                .map(|file| file.longest.get().copied())
+                .collect(),
             order,
             next: 0,
             scan,
@@ -387,8 +392,8 @@ impl Typing {
             .current
             .and_then(|(file, _)| self.corpus.files().get(file))
             .map_or("", |source| source.path.as_str());
-        let mut folders: Vec<&str> = path.split('/').collect();
-        let file = folders.pop().unwrap_or_default();
+        let mut folders = path.rsplit('/');
+        let file = folders.next().unwrap_or_default();
         let separator = Span::styled(" › ", Style::default().fg(self.palette.muted));
         let tail = [
             Span::styled(file, Style::default().fg(self.palette.foam)),
@@ -399,19 +404,23 @@ impl Typing {
                 Style::default().fg(self.palette.rose),
             ),
         ];
-        let from = |start: usize| {
-            let lead = folders[start..].iter().flat_map(|&folder| {
-                [
-                    Span::styled(folder, Style::default().fg(self.palette.subtle)),
-                    separator.clone(),
-                ]
-            });
-            Line::from(lead.chain(tail.iter().cloned()).collect::<Vec<_>>())
-        };
-        let start = (0..folders.len())
-            .find(|&start| from(start).width() <= usize::from(width))
-            .unwrap_or(folders.len());
-        from(start)
+        let mut room = usize::from(width).saturating_sub(tail.iter().map(Span::width).sum());
+        let mut parts = Vec::new();
+        for folder in folders {
+            let needed = folder.width() + separator.width();
+            if needed > room {
+                break;
+            }
+            parts.push(separator.clone());
+            parts.push(Span::styled(
+                folder,
+                Style::default().fg(self.palette.subtle),
+            ));
+            room -= needed;
+        }
+        parts.reverse();
+        parts.extend(tail);
+        Line::from(parts)
     }
 
     /// The cursor's line and column in the file, both from 1.
@@ -628,8 +637,19 @@ pub fn has_snippet(corpus: &Corpus) -> bool {
     corpus
         .files()
         .iter()
-        // Only the functions count here, so any palette does.
-        .any(|source| !snippets(source, &theme::ROSE_PINE).1.is_empty())
+        .any(|source| longest_function(source) > 0)
+}
+
+// The grammar determines span lengths independently of the scene's palette.
+fn longest_function(source: &SourceFile) -> usize {
+    *source.longest.get_or_init(|| {
+        snippets(source, &theme::ROSE_PINE)
+            .1
+            .iter()
+            .map(Range::len)
+            .max()
+            .unwrap_or(0)
+    })
 }
 
 /// Measures the longest function of each file in `order` on a thread of its
@@ -640,9 +660,7 @@ fn scan(corpus: Arc<Corpus>, order: Vec<usize>) -> Option<Receiver<(usize, usize
         .name("typing scan".into())
         .spawn(move || {
             for file in order {
-                // Only the functions count here, so any palette does.
-                let (_, spans) = snippets(&corpus.files()[file], &theme::ROSE_PINE);
-                let lines = spans.iter().map(Range::len).max().unwrap_or(0);
+                let lines = longest_function(&corpus.files()[file]);
                 if sender.send((file, lines)).is_err() {
                     return;
                 }

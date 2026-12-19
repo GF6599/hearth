@@ -8,16 +8,20 @@ use std::fmt::Write;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
+use rustix::process::{Pid, Signal, kill_process};
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
 
 use unicode_width::UnicodeWidthChar;
 
-use crate::history;
+use crate::{config, history};
 
 include!(concat!(env!("OUT_DIR"), "/embedded.rs"));
 
@@ -31,6 +35,7 @@ const TAB: &str = "    ";
 pub struct SourceFile {
     pub path: String,
     pub text: String,
+    pub(crate) longest: OnceLock<usize>,
 }
 
 #[derive(Debug, Default)]
@@ -60,6 +65,7 @@ impl Corpus {
                 let text = normalised(&text);
                 (!text.trim().is_empty()).then(|| SourceFile {
                     path: normalised(&path),
+                    longest: OnceLock::new(),
                     text,
                 })
             })
@@ -134,6 +140,14 @@ impl Corpus {
     /// cached checkout on every call after, so a run with no network still
     /// starts. The clone holds as much history as the river reads.
     pub fn cloned(address: &str, cache: &Path) -> io::Result<Self> {
+        Self::clone_into_cache(address, cache, None)
+    }
+
+    fn clone_into_cache(
+        address: &str,
+        cache: &Path,
+        hidden: Option<&HiddenGit>,
+    ) -> io::Result<Self> {
         if address.trim().is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -167,8 +181,10 @@ impl Corpus {
             {
                 fs::rename(previous, &checkout)?;
             } else {
-                eprintln!("hearth: fetching repository");
-                fetch(address, cache, &checkout)?;
+                if hidden.is_none() {
+                    eprintln!("hearth: fetching repository");
+                }
+                fetch(address, cache, &checkout, hidden)?;
             }
         }
         drop(lock);
@@ -245,7 +261,12 @@ fn has_origin(checkout: &Path, address: &str) -> io::Result<bool> {
         && origin.stdout.strip_suffix(&[0]) == Some(origin_address(address).as_encoded_bytes()))
 }
 
-fn fetch(address: &str, cache: &Path, checkout: &Path) -> io::Result<()> {
+fn fetch(
+    address: &str,
+    cache: &Path,
+    checkout: &Path,
+    hidden: Option<&HiddenGit>,
+) -> io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let stage = loop {
         let serial = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -260,25 +281,28 @@ fn fetch(address: &str, cache: &Path, checkout: &Path) -> io::Result<()> {
         }
     };
     // Git's diagnostics can include the credentials from the address.
-    let result = Command::new("git")
-        .args([
-            "clone",
-            "--quiet",
-            "--depth",
-            &history::DEPTH.to_string(),
-            "--",
-            address,
-        ])
-        .arg(&stage)
-        .stderr(Stdio::null())
-        .status()
-        .and_then(|status| {
-            if status.success() {
-                fs::rename(&stage, checkout)
-            } else {
-                Err(io::Error::other("cannot clone repository"))
-            }
-        });
+    let mut git = Command::new("git");
+    git.args([
+        "clone",
+        "--quiet",
+        "--depth",
+        &history::DEPTH.to_string(),
+        "--",
+        address,
+    ])
+    .arg(&stage)
+    .stderr(Stdio::null());
+    let finished = match hidden {
+        Some(hidden) => hidden.run(&mut git, &stage),
+        None => git.status(),
+    };
+    let result = finished.and_then(|status| {
+        if status.success() {
+            fs::rename(&stage, checkout)
+        } else {
+            Err(io::Error::other("cannot clone repository"))
+        }
+    });
     if result.is_err() {
         // A leftover stage costs disk space only. The clone error says what went wrong.
         let _ = fs::remove_dir_all(stage);
@@ -297,4 +321,115 @@ fn normalised(text: &str) -> String {
         }
     }
     out
+}
+
+pub(crate) fn read_repository(repo: &str) -> io::Result<Corpus> {
+    read_from(repo, None)
+}
+
+fn read_from(repo: &str, hidden: Option<&HiddenGit>) -> io::Result<Corpus> {
+    let path = Path::new(repo);
+    if path.is_dir() {
+        return Corpus::from_checkout(path);
+    }
+    if path.is_absolute() || path.starts_with(".") || path.starts_with("..") {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("local checkout is not a directory: {repo}"),
+        ));
+    }
+    let address = clone_address(repo);
+    let cache = config::xdg_dir("XDG_CACHE_HOME", ".cache").ok_or_else(|| {
+        io::Error::other("a remote repository needs an absolute XDG_CACHE_HOME or HOME")
+    })?;
+    Corpus::clone_into_cache(&address, &cache, hidden)
+}
+
+/// Reads `repo` on a thread of its own, behind the screen. The guard stops
+/// a clone that still runs when it drops.
+pub(crate) fn read_behind_screen(
+    repo: String,
+) -> io::Result<(JoinHandle<io::Result<Corpus>>, StopOnDrop)> {
+    let hidden = Arc::new(HiddenGit::default());
+    let guard = StopOnDrop(Arc::clone(&hidden));
+    let worker = thread::Builder::new()
+        .name("repository".into())
+        .spawn(move || read_from(&repo, Some(&hidden)))?;
+    Ok((worker, guard))
+}
+
+pub(crate) struct StopOnDrop(Arc<HiddenGit>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
+}
+
+/// A `git clone` that runs while hearth holds the terminal.
+#[derive(Default)]
+struct HiddenGit(Mutex<Run>);
+
+#[derive(Default)]
+struct Run {
+    stopped: bool,
+    /// The clone, and the folder it fills.
+    clone: Option<(Child, PathBuf)>,
+}
+
+impl HiddenGit {
+    fn lock(&self) -> MutexGuard<'_, Run> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Polls, because a wait would hold the child that `stop` has to reach.
+    fn run(&self, git: &mut Command, stage: &Path) -> io::Result<ExitStatus> {
+        const POLL: Duration = Duration::from_millis(20);
+        let stopped = || io::Error::other("the clone was stopped");
+        // ssh opens the terminal itself, whatever its stdin is. It asks a
+        // program when told to, and `false` answers nothing.
+        git.env("GIT_TERMINAL_PROMPT", "0")
+            .env("SSH_ASKPASS", "false")
+            .env("SSH_ASKPASS_REQUIRE", "force")
+            .stdin(Stdio::null());
+        let mut run = self.lock();
+        if run.stopped {
+            return Err(stopped());
+        }
+        run.clone = Some((git.spawn()?, stage.to_path_buf()));
+        drop(run);
+        loop {
+            let mut run = self.lock();
+            let (child, _) = run.clone.as_mut().ok_or_else(stopped)?;
+            if let Some(status) = child.try_wait()? {
+                run.clone = None;
+                return Ok(status);
+            }
+            drop(run);
+            thread::sleep(POLL);
+        }
+    }
+
+    /// Ends git with a signal it can catch, so it ends its helpers too.
+    fn stop(&self) {
+        let mut run = self.lock();
+        run.stopped = true;
+        if let Some((mut child, stage)) = run.clone.take() {
+            let _ = kill_process(Pid::from_child(&child), Signal::TERM);
+            let _ = child.wait();
+            let _ = fs::remove_dir_all(stage);
+        }
+    }
+}
+
+/// `owner/name` means GitHub. Anything with a scheme or an `@` is used as
+/// given.
+fn clone_address(repo: &str) -> String {
+    let bare = !repo.contains("://") && !repo.contains('@');
+    let two_parts = repo.split('/').filter(|part| !part.is_empty()).count() == 2;
+    if bare && two_parts {
+        format!("https://github.com/{}.git", repo.trim_matches('/'))
+    } else {
+        repo.to_string()
+    }
 }

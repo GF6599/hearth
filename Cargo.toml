@@ -7,7 +7,7 @@ license = "MIT"
 description = "A terminal screensaver with a picker of scenes"
 
 [dependencies]
-rustix = { version = "=1.1.6", features = ["fs"] }
+rustix = { version = "=1.1.6", features = ["fs", "process"] }
 tempfile = { version = "=3.27.0", default-features = false }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 crossterm = "0.29"

@@ -1,5 +1,6 @@
-use std::path::PathBuf;
 use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::{io, path::PathBuf};
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -8,7 +9,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
 use crate::config::{self, Background, Config};
-use crate::corpus::Corpus;
+use crate::corpus::{Corpus, StopOnDrop, read_behind_screen};
 use crate::lengths::LengthsEditor;
 use crate::location::LocationEditor;
 use crate::octant;
@@ -30,7 +31,17 @@ enum Mode {
     Running,
 }
 
+enum RepositoryLoad {
+    Pending(String),
+    Loading {
+        worker: JoinHandle<io::Result<Corpus>>,
+        _clone: StopOnDrop,
+    },
+    Failed(String),
+}
+
 pub struct App {
+    repository: Option<RepositoryLoad>,
     /// The place of the theme in `THEMES`, so `t` knows the next one.
     theme: usize,
     background: Background,
@@ -119,6 +130,7 @@ impl App {
             view: config.view,
         };
         let mut app = Self {
+            repository: None,
             theme,
             background: config.background,
             panes: Panes::new(Pane::new(
@@ -160,6 +172,56 @@ impl App {
             app.mode = Mode::Picking;
         }
         app
+    }
+
+    pub(crate) fn defer_repository(mut self, repo: String) -> Self {
+        self.repository = Some(RepositoryLoad::Pending(repo));
+        self
+    }
+
+    fn load_repository(&mut self) {
+        match self.repository.take() {
+            Some(RepositoryLoad::Pending(repo)) => {
+                self.repository = Some(match read_behind_screen(repo) {
+                    Ok((worker, _clone)) => RepositoryLoad::Loading { worker, _clone },
+                    Err(error) => RepositoryLoad::Failed(error.to_string()),
+                });
+            }
+            Some(RepositoryLoad::Loading { worker, .. }) if worker.is_finished() => {
+                match worker
+                    .join()
+                    .unwrap_or_else(|_| Err(io::Error::other("repository reader stopped")))
+                {
+                    Ok(corpus) => {
+                        self.corpus = Arc::new(corpus);
+                        for pane in self
+                            .panes
+                            .iter_mut()
+                            .filter(|pane| pane.kind.uses_repository())
+                        {
+                            pane.rebuild(&self.corpus, self.speed, self.settings);
+                        }
+                    }
+                    Err(error) => self.repository = Some(RepositoryLoad::Failed(error.to_string())),
+                }
+                self.redraw = true;
+            }
+            other => self.repository = other,
+        }
+    }
+
+    fn render_pane(&self, pane: &Pane, area: Rect, buf: &mut Buffer) {
+        if let Some(state) = &self.repository
+            && pane.kind.uses_repository()
+        {
+            let text = match state {
+                RepositoryLoad::Failed(reason) => reason.as_str(),
+                _ => "reading repository",
+            };
+            crate::scene::draw_notice(text, area, self.palette(), buf);
+        } else {
+            pane.render(area, buf);
+        }
     }
 
     fn palette(&self) -> &'static Palette {
@@ -299,6 +361,23 @@ impl App {
         self.area = area;
         let layout = self.panes.layout(area);
         let picking = self.is_picking().then(|| self.panes.focus());
+        if self.repository.is_some()
+            && self
+                .panes
+                .iter()
+                .zip(&layout.panes)
+                .enumerate()
+                .any(|(index, (pane, inside))| {
+                    pane.kind.uses_repository()
+                        && !inside.is_empty()
+                        && (Some(index) != picking
+                            || self.with_picker(|picker| {
+                                !picker.entries.is_empty() && picker.preview_area(*inside).is_some()
+                            }))
+                })
+        {
+            self.load_repository();
+        }
         // The picker's title glows and its preview runs on every frame.
         self.redraw |= picking.is_some();
         let focus = self.panes.focus();
@@ -396,11 +475,11 @@ impl App {
                         .filter(|_| !picker.entries.is_empty());
                     picker.render(*inside, buf);
                     if let Some(preview) = preview {
-                        pane.render(preview, buf);
+                        self.render_pane(pane, preview, buf);
                     }
                 });
             } else {
-                pane.render(*inside, buf);
+                self.render_pane(pane, *inside, buf);
             }
         }
         pane::render_rules(&layout.rules, self.palette(), buf);

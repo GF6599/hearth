@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use std::time::Instant;
 
 use clap::Parser;
@@ -6,8 +5,7 @@ use hearth::app::App;
 use hearth::cli::Cli;
 use hearth::config::{self, Config};
 use hearth::events::{self, TerminalEvents};
-use hearth::scene::{FRAME_RATE, SceneKind};
-use hearth::scenes::typing;
+use hearth::scene::FRAME_RATE;
 use hearth::screen;
 use hearth::sound::Speaker;
 
@@ -21,23 +19,10 @@ fn main() {
         }),
         None => Config::default(),
     };
-    let typing = cli.scene.or(config.scene) == Some(SceneKind::Typing);
-    let corpus = match cli.corpus(&config) {
-        Ok(corpus) if typing && corpus.is_empty() => {
-            eprintln!("hearth: that repository has no text file to type");
-            std::process::exit(1);
-        }
-        Ok(corpus) if typing && cli.repo(&config).is_some() && !typing::has_snippet(&corpus) => {
-            eprintln!("hearth: that repository has no function to type");
-            std::process::exit(1);
-        }
-        Ok(corpus) => Arc::new(corpus),
-        Err(e) => {
-            eprintln!("hearth: {e}");
-            std::process::exit(1);
-        }
-    };
-    let mut app = cli.app(&config, corpus);
+    let mut app = cli.start(&config).unwrap_or_else(|e| {
+        eprintln!("hearth: {e}");
+        std::process::exit(1);
+    });
     if let Some(path) = config_path {
         app = app.saving_to(path);
     }
