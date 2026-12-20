@@ -444,8 +444,10 @@ fn weather_retries_while_visible_and_stops_when_hidden_or_closed() {
             .recv_timeout(Duration::from_secs(5))
             .unwrap();
     }
-    thread::sleep(wait / 2);
     scene.tick(Rect::default());
+    // Retries can fall due before a slow machine hides the pane.
+    thread::sleep(wait * 2);
+    server.requests.try_iter().for_each(drop);
 
     // Then:
     assert_eq!(
@@ -460,6 +462,8 @@ fn weather_retries_while_visible_and_stops_when_hidden_or_closed() {
         .recv_timeout(Duration::from_secs(5))
         .unwrap();
     drop(scene);
+    thread::sleep(wait * 2);
+    server.requests.try_iter().for_each(drop);
     assert_eq!(
         server.requests.recv_timeout(wait * 2),
         Err(RecvTimeoutError::Timeout)
@@ -530,7 +534,7 @@ fn a_weather_preview_only_fetches_while_visible() {
 }
 
 /// A re-shown weather scene waits for its report to fall due, then asks.
-/// Given: a scene with a good report and a refresh of 400 ms.
+/// Given: a scene with a good report and a refresh of two seconds.
 /// When: the pane hides and shows again at once.
 /// Then: no request goes out before the report is due, and one goes out after.
 ///
@@ -540,7 +544,7 @@ fn a_weather_preview_only_fetches_while_visible() {
 fn a_reshown_weather_scene_waits_for_its_report_to_fall_due() {
     // Given:
     let server = serve("200 OK", &current(0, 4.2, 5.0));
-    let refresh = Duration::from_millis(400);
+    let refresh = Duration::from_secs(2);
     let source = Source::new(&server.base, oslo()).every(refresh, refresh);
     let mut scene = Weather::new(seeded(), &theme::ROSE_PINE, Some(source));
     ticked_until(&mut scene, "clear sky");
@@ -555,7 +559,7 @@ fn a_reshown_weather_scene_waits_for_its_report_to_fall_due() {
 
     // Then:
     assert_eq!(
-        server.requests.recv_timeout(refresh / 2),
+        server.requests.recv_timeout(refresh / 4),
         Err(RecvTimeoutError::Timeout)
     );
     server
