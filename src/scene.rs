@@ -307,7 +307,7 @@ impl SceneKind {
     pub fn summary(self) -> &'static str {
         match self {
             SceneKind::Noise => "static of random pixels over the whole screen",
-            SceneKind::Matrix => "katakana rain that fades from foam to pine",
+            SceneKind::Matrix => "katakana rain at three depths, lit by its near drops",
             SceneKind::Fire => "the doom fire, rising in octant pixels",
             SceneKind::Embers => "logs that burn down on a grate, throwing sparks",
             SceneKind::Life => "Conway's game of life on a torus",

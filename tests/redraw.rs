@@ -96,7 +96,6 @@ fn a_scene_that_does_not_glide_asks_for_one_draw_a_tick() {
         SceneKind::Fire,
         SceneKind::Life,
         SceneKind::Noise,
-        SceneKind::Matrix,
         SceneKind::Pipes,
         SceneKind::Bonsai,
         SceneKind::Aquarium,
