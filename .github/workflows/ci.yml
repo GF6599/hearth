@@ -27,7 +27,7 @@ jobs:
       fail-fast: false
       matrix:
         # The Homebrew cask ships the macOS build, so the gate runs there too.
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-26.04, macos-26]
     runs-on: ${{ matrix.os }}
     steps:
       # A tag moves, so every action is pinned by commit. Dependabot raises the

@@ -21,7 +21,7 @@ jobs:
     # The darwin targets link CoreFoundation, which only the macOS SDK
     # provides, so the job runs on macOS and zig cross-links the linux
     # targets instead.
-    runs-on: macos-15
+    runs-on: macos-26
     permissions:
       contents: write
     steps:
