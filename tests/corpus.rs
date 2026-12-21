@@ -91,6 +91,36 @@ fn a_second_clone_is_served_from_the_cache() {
     let _ = fs::remove_dir_all(&cache);
 }
 
+/// A clone removes the stage of a killed run and keeps the stage of a live one.
+/// Given: a cache that holds a stage named for a process that has exited,
+/// and a stage named for this process.
+/// When: the corpus is cloned into that cache.
+/// Then: the stage of the exited process is gone, and the other stays.
+///
+/// Why it matters: each stage that a killed run leaves holds a shallow clone,
+/// and nothing else ever removes it from the cache.
+#[test]
+fn a_clone_removes_the_stage_of_a_killed_run_only() {
+    // Given:
+    let remote = repository("stage-remote");
+    let cache = scratch("stage-cache");
+    let mut exited = std::process::Command::new("true").spawn().unwrap();
+    let dead = exited.id();
+    exited.wait().unwrap();
+    let killed = cache.join(format!(".fetch-{dead}-0"));
+    let live = cache.join(format!(".fetch-{}-999999", std::process::id()));
+    fs::create_dir_all(killed.join(".git")).unwrap();
+    fs::create_dir_all(&live).unwrap();
+
+    // When:
+    Corpus::cloned(remote.to_str().unwrap(), &cache).unwrap();
+
+    // Then:
+    assert!(!killed.exists(), "the stage of the killed run stays");
+    assert!(live.exists(), "the stage of a live run is gone");
+    let _ = fs::remove_dir_all(&cache);
+}
+
 /// Given: a path that is not a repository.
 /// When: the corpus is read from it.
 /// Then: the error names the path.
