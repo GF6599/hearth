@@ -14,7 +14,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::io::Errno;
+use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
@@ -184,6 +185,7 @@ impl Corpus {
                 if hidden.is_none() {
                     eprintln!("hearth: fetching repository");
                 }
+                remove_killed_stages(cache);
                 fetch(address, cache, &checkout, hidden)?;
             }
         }
@@ -259,6 +261,29 @@ fn has_origin(checkout: &Path, address: &str) -> io::Result<bool> {
         .output()?;
     Ok(origin.status.success()
         && origin.stdout.strip_suffix(&[0]) == Some(origin_address(address).as_encoded_bytes()))
+}
+
+/// A stage of a live process stays, because the lock covers one checkout
+/// and not the cache.
+fn remove_killed_stages(cache: &Path) {
+    let Ok(entries) = fs::read_dir(cache) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(".fetch-"))
+            .and_then(|rest| rest.split_once('-'))
+            .and_then(|(pid, _)| pid.parse().ok())
+            .and_then(Pid::from_raw)
+        else {
+            continue;
+        };
+        if test_kill_process(pid) == Err(Errno::SRCH) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 fn fetch(
