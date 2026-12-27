@@ -169,6 +169,7 @@ impl Shades {
                 dark,
                 WET,
             )
+            .map(|tone| palette.ground(tone))
         });
         Self {
             sea,
