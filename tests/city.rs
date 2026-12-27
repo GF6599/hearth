@@ -1,5 +1,6 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
+mod palette;
 mod pixels;
 
 use std::collections::{BTreeSet, HashMap};
@@ -1216,6 +1217,47 @@ fn over_the_terminal_background_nothing_mixes_with_the_base() {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Over the terminal's background each tower shows as its rim and its lit
+/// windows.
+/// Given: the scene in flat Rose Pine, whose base and surface are the
+/// terminal's own background, from three seeds.
+/// When: it ticks and renders over a few seconds.
+/// Then: every pixel is in a role of the theme, so no shade of a wall and
+/// no warmth round a window shows, and four pixels in five or more are
+/// clear.
+///
+/// Why it matters: the walls are the ground the windows light, and painted
+/// they cover a transparent terminal across the whole skyline.
+#[test]
+fn over_the_terminal_background_the_walls_are_clear() {
+    let palette = &theme::FLAT_THEMES[theme::position("rose-pine").unwrap()];
+    let roles = palette::roles(palette);
+    for seed in [7, 8, 9] {
+        // Given:
+        let mut scene = City::new(Rng::seed_from_u64(seed), palette);
+        for tick in 0..FEW_SECONDS {
+            // When:
+            scene.tick(AREA);
+            let rows = pixels::colours(&render(&scene, AREA, AREA), AREA);
+
+            // Then:
+            let (mut shown, mut clear) = (0, 0);
+            for colour in rows.iter().flatten() {
+                assert!(
+                    *colour == palette.base || roles.contains(colour),
+                    "seed {seed}, tick {tick}: {colour:?} is a shade of a wall"
+                );
+                shown += 1;
+                clear += usize::from(*colour == palette.base);
+            }
+            assert!(
+                clear * 5 >= shown * 4,
+                "seed {seed}, tick {tick}: {clear} of {shown} pixels are clear"
+            );
         }
     }
 }

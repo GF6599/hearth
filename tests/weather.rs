@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use hearth::app::App;
 use hearth::config::Config;
 use hearth::corpus::Corpus;
-use hearth::octant::CELL_HEIGHT;
+use hearth::octant::{CELL_HEIGHT, CELL_WIDTH};
 use hearth::scene::{Rng, Scene, SceneKind};
 use hearth::scenes::weather::{CREDIT, NO_LOCATION, READING, View, Weather};
 use hearth::sound::Cue;
@@ -1866,6 +1866,119 @@ fn over_the_terminal_background_nothing_mixes_with_the_base() {
             "{} cells differ, {moved:?} in {body}",
             moved.len()
         );
+    }
+}
+
+/// The share of the pane that stays clear over the terminal's background,
+/// in percent, when no bank of clouds, fog or flash covers the sky.
+const CLEAR_PANE: usize = 80;
+
+/// A pane wide enough that each hill has long slopes toward the light.
+const WIDE: Rect = Rect::new(0, 0, 160, 48);
+
+/// Over the terminal's background the sky and the hills are clear, and a
+/// line keeps the shape of the land.
+/// Given: flat Rose Pine and flat Rose Pine Dawn, whose base and surface are
+/// the terminal's own background.
+/// When: a clear day, a clear night, a snow by day and by night and a
+/// strong wind draw.
+/// Then: at least `CLEAR_PANE` in a hundred pixels are clear, and each
+/// pixel column shows a line of the far hills in the third quarter of the
+/// pane and the line of the near hill in the last, over the credit.
+///
+/// Why it matters: a sky and three hills in flat colours cover a
+/// transparent terminal from edge to edge, and cleared with no line they
+/// leave the pines and the cottage hanging in the air.
+#[test]
+fn over_the_terminal_background_the_land_is_a_line_under_a_clear_sky() {
+    for theme in ["rose-pine", "rose-pine-dawn"] {
+        let palette = &theme::FLAT_THEMES[theme::position(theme).unwrap()];
+        for body in [
+            current_at(0, 18.0, 5.0, 1),
+            current_at(0, 4.0, 5.0, 0),
+            current_at(73, -2.0, 4.0, 1),
+            current_at(73, -2.0, 4.0, 0),
+            current(0, 12.0, 55.0),
+        ] {
+            // Given:
+            let scene = landed_in(palette, &body);
+
+            // When:
+            let grid = pixels::colours(&render_in(&scene, WIDE), WIDE);
+
+            // Then:
+            let shown = grid.iter().map(Vec::len).sum::<usize>();
+            let clear = grid
+                .iter()
+                .flatten()
+                .filter(|colour| **colour == palette.base)
+                .count();
+            assert!(
+                clear * 100 >= shown * CLEAR_PANE,
+                "{clear} of {shown} pixels are clear in {body} on {theme}"
+            );
+            let rows = grid.len();
+            let near = rows * 3 / 4;
+            for (hills, band) in [
+                ("far", &grid[rows / 2..near]),
+                ("near", &grid[near..rows - 2 * CELL_HEIGHT]),
+            ] {
+                let gaps: Vec<usize> = (0..grid[0].len())
+                    .filter(|&x| band.iter().all(|row| row[x] == palette.base))
+                    .collect();
+                assert!(
+                    gaps.is_empty(),
+                    "the {hills} hills have no line at {gaps:?} in {body} on {theme}"
+                );
+            }
+        }
+    }
+}
+
+/// What stands against a clear sky and a clear land still shows.
+/// Given: flat Rose Pine and flat Rose Pine Dawn, whose base is the
+/// terminal's own background.
+/// When: a fog by day and by night, a clear day and a strong wind at night
+/// draw.
+/// Then: the fog covers a tenth of the pane or more, the cottage shows its
+/// wall in rose by day, and the leaves blow in gold, rose or love at night.
+///
+/// Why it matters: a colour that leans less than half way from the base
+/// clears with it, so a subject drawn in one is gone and only the ground
+/// was meant to go.
+#[test]
+fn over_the_terminal_background_the_subjects_still_show() {
+    for theme in ["rose-pine", "rose-pine-dawn"] {
+        let palette = &theme::FLAT_THEMES[theme::position(theme).unwrap()];
+        let count = |body: &str, keep: &dyn Fn(Color) -> bool| {
+            // Given:
+            let mut scene = landed_in(palette, body);
+            later(&mut scene);
+
+            // When:
+            pixels::colours(&render(&scene), AREA)
+                .into_iter()
+                .flatten()
+                .filter(|colour| keep(*colour))
+                .count()
+        };
+        let pane = usize::from(AREA.width) * CELL_WIDTH * usize::from(AREA.height) * CELL_HEIGHT;
+
+        // Then:
+        for is_day in [1, 0] {
+            let fog = count(&current_at(45, 3.0, 2.0, is_day), &|colour| {
+                colour != palette.base
+            });
+            assert!(fog * 10 >= pane, "{fog} of {pane} pixels in fog on {theme}");
+        }
+        let wall = count(&current_at(0, 18.0, 5.0, 1), &|colour| {
+            colour == palette.rose
+        });
+        assert!(wall > 0, "no wall of the cottage on {theme}");
+        let leaves = count(&current_at(3, 12.0, 55.0, 0), &|colour| {
+            [palette.gold, palette.rose, palette.love].contains(&colour)
+        });
+        assert!(leaves > 0, "no leaf in the night wind on {theme}");
     }
 }
 

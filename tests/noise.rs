@@ -269,3 +269,41 @@ fn noise_keeps_its_edges_hard_on_a_see_through_base() {
         );
     }
 }
+
+/// Over the terminal's background only the crests of the clouds show.
+/// Given: the scene in the flat Rose Pine theme, whose base is the
+/// terminal's own background.
+/// When: it ticks once and renders.
+/// Then: every painted pixel lies nearer muted than overlay, or brighter,
+/// and two pixels in three or more are the base.
+///
+/// Why it matters: the dark static fills most of the screen, so painted it
+/// covers a transparent terminal from edge to edge.
+#[test]
+fn only_the_crests_of_the_clouds_cover_the_terminal() {
+    // Given:
+    let palette = &theme::FLAT_THEMES[theme::position("rose-pine").unwrap()];
+    let mut scene = Noise::new(Rng::seed_from_u64(7), palette);
+
+    // When:
+    scene.tick(AREA);
+    let shown = rows(&render(&scene));
+
+    // Then:
+    let stops = stops(palette);
+    let mut known = HashMap::new();
+    let (mut pixels, mut clear) = (0, 0);
+    for colour in shown.iter().flatten() {
+        pixels += 1;
+        if *colour == palette.base {
+            clear += 1;
+            continue;
+        }
+        let place = place(*colour, &stops, &mut known);
+        assert!(
+            place.is_some_and(|place| place > 1.5),
+            "{colour:?} at {place:?} stops is dark static"
+        );
+    }
+    assert!(clear * 3 >= pixels * 2, "{clear} of {pixels} pixels clear");
+}
