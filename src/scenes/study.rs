@@ -304,15 +304,18 @@ pub struct Study {
 
 /// The colour of each character of the art: its role, or the mix that
 /// `SHADES` gives it. A character the art does not use takes the wall's.
+/// The wall and the town outside are grounds, so over a see-through base
+/// only the town's lights show.
 fn colours(palette: &Palette) -> [Color; 128] {
-    let mut colours = [palette.overlay; 128];
+    let wall = palette.ground(palette.overlay);
+    let mut colours = [wall; 128];
     let roles = [
         (b'f', palette.muted),
         (b'm', palette.muted),
         (b'P', palette.pine),
         (b's', palette.base),
         (b'k', palette.base),
-        (b'b', palette.overlay),
+        (b'b', wall),
         (b'v', palette.subtle),
         (b'y', palette.gold),
         (b'G', palette.gold),
@@ -359,7 +362,8 @@ impl Study {
             glow: (0..=GLOW_STEPS)
                 .map(|step| {
                     let along = GLOW_PEAK * step as f32 / GLOW_STEPS as f32;
-                    octant::ramp(&[palette.overlay, palette.rose, palette.gold], along)
+                    let light = [palette.overlay, palette.rose, palette.gold];
+                    palette.ground(octant::ramp(&light, along))
                 })
                 .collect(),
             steam_shades: (0..STEAM_FADES)

@@ -384,6 +384,7 @@ impl Drive {
         // step from the horizon, for the posts to stand on.
         let mut stretches: Vec<Option<(usize, f64, f64)>> = vec![None; road_rows + 1];
         let mut shown: Option<(f64, f64)> = None;
+        let road = palette.ground(palette.overlay);
         for step in (1..=road_rows).rev() {
             let near = step as f64 / road_rows as f64;
             let ahead = now.travelled + 1.0 / near;
@@ -411,7 +412,7 @@ impl Drive {
             }
             let band = (ahead / STRIPE).floor() as i64 & 1 == 0;
             let rumble = if band { palette.love } else { palette.text };
-            let mut layers = vec![(half, rumble), (half * (1.0 - RUMBLE), palette.overlay)];
+            let mut layers = vec![(half, rumble), (half * (1.0 - RUMBLE), road)];
             if band {
                 layers.push((half * DASH, palette.text));
             }
