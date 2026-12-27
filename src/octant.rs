@@ -541,6 +541,17 @@ impl Canvas {
         }
     }
 
+    pub fn is_see_through(&self) -> bool {
+        self.see_through
+    }
+
+    /// How strong an effect that fades from `share` starts. Over a
+    /// see-through base it starts whole, because `blend` paints nothing
+    /// there below a half, and a faint effect would never show.
+    pub fn strength(&self, share: f32) -> f32 {
+        if self.see_through { 1.0 } else { share }
+    }
+
     /// Fills the disc of `radius` round `centre`. As for every shape, a
     /// point is in pixels, and the centre of the pixel at (x, y) lies at
     /// (x, y), so a shape on whole numbers centres on whole pixels.
