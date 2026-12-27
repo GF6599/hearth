@@ -379,9 +379,17 @@ struct Shades {
 impl Shades {
     fn new(palette: &Palette) -> Self {
         let mix = |from, to, share| octant::blend(palette, from, to, share);
+        // A colour that leans on the base by half or more clears with it, so
+        // over a see-through base what is no ground takes `over` instead.
+        let solid = |painted, over| {
+            if palette.see_through { over } else { painted }
+        };
         // A light theme swaps its base and its text, so the sky takes its
         // dark end and its bright end by their lightness, not their role.
-        let (dark, bright) = if palette.is_light() {
+        // Over a see-through base the sky is the terminal's, light in a light
+        // theme, so what stands against it takes its colour by its role.
+        let swapped = palette.is_light() && !palette.see_through;
+        let (dark, bright) = if swapped {
             (palette.text, palette.surface)
         } else {
             (palette.base, palette.text)
@@ -389,7 +397,7 @@ impl Shades {
         // The overlay and the surface of a dark theme lie a little above its
         // dark end, and a light theme's lie far above, so a light theme
         // lifts its dark end a little instead.
-        let (overlay, surface) = if palette.is_light() {
+        let (overlay, surface) = if swapped {
             (
                 octant::mix(dark, bright, 0.15),
                 octant::mix(dark, bright, 0.06),
@@ -399,7 +407,7 @@ impl Shades {
         };
         let day_haze = mix(dark, palette.foam, 0.8);
         let day_far = mix(mix(day_haze, palette.pine, 0.6), dark, 0.2);
-        let day_near = mix(dark, palette.pine, 0.42);
+        let day_near = solid(mix(dark, palette.pine, 0.42), palette.pine);
         let day_land = Land {
             ridge: mix(day_haze, palette.pine, 0.3),
             far: day_far,
@@ -407,15 +415,18 @@ impl Shades {
             near: day_near,
             near_lit: mix(day_near, palette.foam, 0.3),
             grass: mix(day_near, palette.foam, 0.3),
-            fleck: mix(day_near, palette.foam, 0.15),
-            pine: mix(palette.pine, dark, 0.62),
-            pine_lit: mix(palette.pine, dark, 0.38),
-            trunk: mix(palette.love, dark, 0.75),
-            wall: mix(dark, palette.rose, 0.38),
+            fleck: palette.ground(mix(day_near, palette.foam, 0.15)),
+            pine: solid(mix(palette.pine, dark, 0.62), palette.pine),
+            pine_lit: solid(
+                mix(palette.pine, dark, 0.38),
+                mix(palette.pine, palette.foam, 0.3),
+            ),
+            trunk: solid(mix(palette.love, dark, 0.75), palette.love),
+            wall: solid(mix(dark, palette.rose, 0.38), palette.rose),
             door: mix(mix(dark, palette.rose, 0.38), dark, 0.55),
             roof: mix(dark, palette.love, 0.55),
-            eave: mix(dark, palette.love, 0.3),
-            chimney: mix(dark, overlay, 0.9),
+            eave: solid(mix(dark, palette.love, 0.3), palette.love),
+            chimney: solid(mix(dark, overlay, 0.9), palette.love),
             fence: mix(day_near, palette.rose, 0.4),
             smoke: palette.subtle,
             cap: None,
@@ -433,30 +444,34 @@ impl Shades {
             near: day_snow,
             near_lit: mix(day_snow, bright, 0.5),
             grass: mix(day_snow, palette.pine, 0.5),
-            fleck: mix(day_snow, palette.subtle, 0.5),
-            fence: mix(dark, palette.rose, 0.45),
+            fleck: palette.ground(mix(day_snow, palette.subtle, 0.5)),
+            fence: solid(mix(dark, palette.rose, 0.45), palette.rose),
             cap: Some(mix(day_snow, bright, 0.5)),
             ..day_land
         };
         let night_haze = mix(dark, palette.iris, 0.24);
-        let night_far = mix(mix(dark, palette.iris, 0.16), overlay, 0.55);
-        let night_near = mix(dark, surface, 0.6);
+        let night_far = solid(
+            mix(mix(dark, palette.iris, 0.16), overlay, 0.55),
+            palette.muted,
+        );
+        let night_near = solid(mix(dark, surface, 0.6), palette.muted);
+        let night_roof = mix(palette.muted, palette.love, 0.4);
         let night_land = Land {
-            ridge: mix(night_haze, overlay, 0.4),
+            ridge: solid(mix(night_haze, overlay, 0.4), palette.muted),
             far: night_far,
             far_lit: mix(night_far, palette.subtle, 0.15),
             near: night_near,
             near_lit: mix(night_near, palette.subtle, 0.18),
             grass: mix(night_near, palette.muted, 0.3),
-            fleck: mix(night_near, palette.muted, 0.15),
-            pine: mix(night_far, dark, 0.5),
+            fleck: palette.ground(mix(night_near, palette.muted, 0.15)),
+            pine: solid(mix(night_far, dark, 0.5), palette.muted),
             pine_lit: mix(night_far, palette.subtle, 0.12),
-            trunk: mix(dark, overlay, 0.5),
-            wall: mix(dark, overlay, 0.75),
+            trunk: solid(mix(dark, overlay, 0.5), palette.muted),
+            wall: solid(mix(dark, overlay, 0.75), palette.muted),
             door: mix(dark, overlay, 0.3),
-            roof: mix(dark, palette.love, 0.3),
-            eave: mix(dark, palette.love, 0.15),
-            chimney: mix(dark, overlay, 0.9),
+            roof: solid(mix(dark, palette.love, 0.3), night_roof),
+            eave: solid(mix(dark, palette.love, 0.15), night_roof),
+            chimney: solid(mix(dark, overlay, 0.9), night_roof),
             fence: mix(night_near, palette.muted, 0.4),
             smoke: palette.muted,
             cap: None,
@@ -473,9 +488,9 @@ impl Shades {
             far_lit: mix(overlay, palette.subtle, 0.5),
             near: night_snow,
             near_lit: mix(night_snow, palette.subtle, 0.5),
-            grass: mix(night_snow, dark, 0.5),
-            fleck: mix(night_snow, palette.muted, 0.6),
-            fence: mix(dark, overlay, 0.6),
+            grass: solid(mix(night_snow, dark, 0.5), night_snow),
+            fleck: palette.ground(mix(night_snow, palette.muted, 0.6)),
+            fence: solid(mix(dark, overlay, 0.6), palette.muted),
             cap: Some(palette.subtle),
             ..night_land
         };
@@ -513,7 +528,10 @@ impl Shades {
                     0.35,
                 ),
                 fog: mix(palette.subtle, bright, 0.3),
-                veiled: mix(mix(dark, palette.subtle, 0.4), bright, 0.45),
+                veiled: solid(
+                    mix(mix(dark, palette.subtle, 0.4), bright, 0.45),
+                    mix(palette.subtle, bright, 0.45),
+                ),
                 snow_land: day_snow_land,
                 rainy: [
                     mix(dark, palette.muted, 0.4),
@@ -571,7 +589,10 @@ impl Shades {
                     0.25,
                 ),
                 fog: mix(palette.muted, palette.subtle, 0.4),
-                veiled: mix(mix(dark, palette.muted, 0.12), palette.subtle, 0.4),
+                veiled: solid(
+                    mix(mix(dark, palette.muted, 0.12), palette.subtle, 0.4),
+                    palette.subtle,
+                ),
                 snow_land: night_snow_land,
                 rainy: [
                     dark,
@@ -586,7 +607,10 @@ impl Shades {
                 ],
                 rain_bank: [
                     mix(dark, overlay, 0.5),
-                    mix(dark, palette.muted, 0.45),
+                    solid(
+                        mix(dark, palette.muted, 0.45),
+                        mix(overlay, palette.muted, 0.6),
+                    ),
                     mix(palette.muted, palette.subtle, 0.3),
                 ],
                 snow_bank: [
@@ -604,7 +628,7 @@ impl Shades {
                 flake: mix(palette.subtle, bright, 0.6),
                 gust: palette.subtle,
                 leaves: [palette.gold, palette.rose, palette.love]
-                    .map(|leaf| mix(dark, leaf, 0.45)),
+                    .map(|leaf| solid(mix(dark, leaf, 0.45), leaf)),
             },
             sun: mix(palette.gold, bright, 0.35),
             sun_core: mix(mix(palette.gold, bright, 0.35), bright, 0.3),
@@ -613,7 +637,7 @@ impl Shades {
             crater: mix(mix(bright, palette.rose, 0.12), palette.subtle, 0.35),
             moon_glow: palette.subtle,
             star: bright,
-            bird: mix(dark, overlay, 0.8),
+            bird: solid(mix(dark, overlay, 0.8), palette.muted),
             glass: mix(dark, palette.foam, 0.4),
             lamp: palette.gold,
             window: [0.7, 0.8, 0.9, 1.0].map(|share| mix(dark, palette.gold, share)),
@@ -926,7 +950,10 @@ impl Sky {
             Type::Storm => hours.stormy,
             Type::Fog => hours.foggy,
         };
-        canvas.bands((h * FAR.0) as usize, &sky);
+        canvas.bands(
+            (h * FAR.0) as usize,
+            &sky.map(|shade| palette.ground(shade)),
+        );
         let disc = (h * DISC).max(LEAST_DISC);
         let sun = (SUN.0 * w, SUN.1 * h);
         let moon = (MOON.0 * w, MOON.1 * h);
@@ -984,29 +1011,30 @@ impl Sky {
             hours.land
         };
         let [ridge, far, near] = self.lines;
+        let fog = (hours.fog, palette.see_through);
         // Fog hides the furthest ridge.
         if weather != Type::Fog {
-            fill_below(&mut canvas, |x| ridge.at(x, w, h), land.ridge);
+            hill(&mut canvas, palette, |x| ridge.at(x, w, h), land.ridge);
         }
-        self.fog(&mut canvas, weather, hours.fog, 0, t);
+        self.fog(&mut canvas, weather, fog, 0, t);
         let far_line = |x: f32| far.at(x, w, h);
-        fill_below(&mut canvas, far_line, land.far);
+        hill(&mut canvas, palette, far_line, land.far);
         light_crest(&mut canvas, far_line, land.far_lit, light, FAR_RIM);
         let windy = weather == Type::Wind;
         self.far_pines(&mut canvas, land, light, windy.then_some(t));
-        self.fog(&mut canvas, weather, hours.fog, 1, t);
+        self.fog(&mut canvas, weather, fog, 1, t);
         let lying = if weather == Type::Snow {
             self.lying(h)
         } else {
             0.0
         };
         let near_line = |x: f32| near.at(x, w, h) - lying * drift(x, w);
-        fill_below(&mut canvas, near_line, land.near);
+        hill(&mut canvas, palette, near_line, land.near);
         light_crest(&mut canvas, near_line, land.near_lit, light, NEAR_RIM);
         self.grass(&mut canvas, land, windy.then_some(t));
         self.near_pines(&mut canvas, land, light, windy.then_some(t));
         self.cottage(&mut canvas, land, day, t);
-        self.fog(&mut canvas, weather, hours.fog, 2, t);
+        self.fog(&mut canvas, weather, fog, 2, t);
         match weather {
             Type::Rain => self.rain(&mut canvas, RAIN, hours, t),
             Type::Snow => self.snow(&mut canvas, hours.flake, lying, t),
@@ -1608,7 +1636,14 @@ impl Sky {
         }
     }
 
-    fn fog(&self, canvas: &mut Canvas, weather: Type, colour: Color, depth: u8, t: f64) {
+    fn fog(
+        &self,
+        canvas: &mut Canvas,
+        weather: Type,
+        (colour, clear): (Color, bool),
+        depth: u8,
+        t: f64,
+    ) {
         if weather != Type::Fog {
             return;
         }
@@ -1624,7 +1659,11 @@ impl Sky {
             let bottom = ((middle + half).ceil() as usize).min(h);
             for y in top..bottom {
                 let off = (y as f32 - middle) / half;
-                let thick = thickest * (1.0 - off * off).max(0.0);
+                // A canvas paints a colour over a see-through base from a
+                // half on, and no bank is that thick but at its heart, so
+                // there each bank is as thick as it can be.
+                let heart = if clear { 1.0 } else { thickest };
+                let thick = heart * (1.0 - off * off).max(0.0);
                 for x in 0..w {
                     let along = (x as f32 / wf - drifted) * TAU;
                     let wave = 0.55
@@ -1809,6 +1848,25 @@ fn round_at(t: f64, gap: f32) -> (u64, f32) {
     let gap = f64::from(gap);
     let round = (t / gap).floor();
     (round as u64, (t - round * gap) as f32)
+}
+
+/// Draws a hill of `colour` under the line `top`. Over a see-through base
+/// the hill clears what lies behind it and shows as its line alone.
+fn hill(canvas: &mut Canvas, palette: &Palette, top: impl Fn(f32) -> f32, colour: Color) {
+    fill_below(canvas, &top, palette.ground(colour));
+    if !palette.see_through {
+        return;
+    }
+    let first = |x: f32| top(x).ceil().max(0.0) as usize;
+    for x in 0..canvas.width() {
+        let at = x as f32;
+        // On a slope of more than a pixel a column, the line runs down to
+        // its lower neighbour, so it has no gap.
+        let lowest = first(at - 1.0).max(first(at + 1.0));
+        for y in first(at)..lowest.max(first(at) + 1) {
+            canvas.set(x, y, colour);
+        }
+    }
 }
 
 /// Fills each column below the line `top` gives at its middle, with the
