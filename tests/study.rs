@@ -1076,9 +1076,9 @@ fn the_lamp_glows_on_the_wall_and_fades_from_the_bulb() {
 /// code, the foam of the rain and the code, the love of a book and the pine
 /// of the vase. The greys, text and the pale iris lie on a line from the
 /// base, so a shade between two greys would read as a mix with the base,
-/// and the test reads these colours only. It reads no role of the
-/// theme, and no shade of the lamp's glow from the wall through rose to
-/// gold, because the wall lies close to the base.
+/// and the test reads these colours only. It reads no role of the theme,
+/// and no shade of the shadows and the steam, from the overlay toward muted
+/// or subtle, because the overlay lies close to the base.
 ///
 /// Why it matters: a mix with the base is an opaque colour over the
 /// terminal's own background, and shows as a smudge over a transparent
@@ -1103,13 +1103,14 @@ fn over_the_terminal_background_no_pixel_mixes_with_the_base() {
         let rows = view(&scene, FITTED.width, FITTED.height);
 
         // Then:
-        let glow = |colour: Color| {
-            pixels::between(colour, palette.overlay, palette.rose)
-                || pixels::between(colour, palette.rose, palette.gold)
+        let shadow = |colour: Color| {
+            [palette.muted, palette.subtle]
+                .iter()
+                .any(|grey| pixels::between(colour, palette.overlay, *grey))
         };
         for (y, row) in rows.iter().enumerate() {
             for (x, colour) in row.iter().enumerate() {
-                if ROLES.contains(colour) || glow(*colour) {
+                if ROLES.contains(colour) || shadow(*colour) {
                     continue;
                 }
                 for other in drawn {

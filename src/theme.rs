@@ -37,6 +37,13 @@ impl Palette {
         self.iris
     }
 
+    /// The colour of a ground, such as a wall or a road, that a scene
+    /// paints in `painted`. Over a see-through base it is the base, so the
+    /// terminal shows there.
+    pub fn ground(&self, painted: Color) -> Color {
+        if self.see_through { self.base } else { painted }
+    }
+
     /// A light theme draws dark text on a light base.
     pub fn is_light(&self) -> bool {
         luma(self.base) > luma(self.text)
