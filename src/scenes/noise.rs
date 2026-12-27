@@ -42,6 +42,11 @@ const SCALE: f64 = 30.0;
 /// one picture.
 const OCTAVES: [(f64, f32, (f64, f64)); 2] = [(1.0, 1.0, (0.10, 0.04)), (0.5, 0.5, (-0.07, 0.11))];
 
+/// The stop below which a shade is ground, two thirds of the way from
+/// overlay, the first stop from the base, to muted, the second. The dark
+/// static under it covers most of the screen.
+const CREST: f32 = 1.7;
+
 /// How far the summed octaves reach from 0 either way, near enough that
 /// the field spans the whole ramp and rarely clips.
 const REACH: f32 = 0.9;
@@ -143,7 +148,12 @@ fn shades(palette: &Palette) -> [Color; SHADES] {
     std::array::from_fn(|shade| {
         let place = shade as f32 / (SHADES - 1) as f32 * stops.len() as f32;
         let colour = octant::ramp(&stops, (place - 1.0) / (stops.len() - 1) as f32);
-        octant::blend(palette, palette.base, colour, place)
+        let shade = octant::blend(palette, palette.base, colour, place);
+        if place < CREST {
+            palette.ground(shade)
+        } else {
+            shade
+        }
     })
 }
 
