@@ -28,6 +28,11 @@ use palette::roles;
 const AREA: Rect = Rect::new(0, 0, 100, 30);
 const THEMES: [&str; 2] = ["rose-pine", "rose-pine-dawn"];
 
+/// The scenes whose sky, wall or road is in the overlay, and clears over
+/// the terminal's background.
+const OVERLAY_GROUNDS: [SceneKind; 3] =
+    [SceneKind::Murmuration, SceneKind::Study, SceneKind::Drive];
+
 /// Pixel rows 1 and 3 of a cell, which lie between the lines that the
 /// typing minimap draws over the terminal's background.
 const BETWEEN: u8 = 0b11 << CELL_WIDTH | 0b11 << (3 * CELL_WIDTH);
@@ -198,8 +203,8 @@ fn the_terminal_background_leaves_no_theme_background() {
 /// each file, and runs a while.
 /// Then: every cell shows the same glyph and colours, and every pixel of an
 /// octant glyph the same colour, when the theme's base and surface read as
-/// the terminal's, and murmuration's overlay too, because its whole sky
-/// clears. A background or a pixel that is a mix and no colour of the
+/// the terminal's, and the overlay too in the scenes of `OVERLAY_GROUNDS`.
+/// A background or a pixel that is a mix and no colour of the
 /// palette is not compared, nor any octant pixel of a frame that shows one
 /// over either background: over the theme a soft edge or a sky mixes into
 /// the base, and over the terminal the sky is the base and the edge is
@@ -234,7 +239,10 @@ fn the_terminal_background_keeps_every_picture() {
 
             // Then:
             let mut behind = theirs.to_vec();
-            if args.contains(&SceneKind::Murmuration.name()) {
+            if OVERLAY_GROUNDS
+                .iter()
+                .any(|kind| args.contains(&kind.name()))
+            {
                 behind.push(palette.overlay);
             }
             let typing = args.contains(&SceneKind::Typing.name());
@@ -324,28 +332,36 @@ fn the_overlay_stays_painted_on_every_theme() {
     }
 }
 
-/// Murmuration's whole sky shows the terminal.
+/// A ground in the overlay shows the terminal.
 /// Given: a file that asks for the terminal's background, on Rose Pine and
 /// on Dawn.
-/// When: hearth starts murmuration, and runs a while.
-/// Then: no cell shows the overlay, the lightest third of the dusk sky.
+/// When: hearth starts each scene of `OVERLAY_GROUNDS`, and runs a while.
+/// Then: no cell shows the overlay: not the lightest third of murmuration's
+/// dusk sky, nor the study's wall and the town outside, nor the road of the
+/// drive.
 ///
-/// Why it matters: a sky cleared in two thirds leaves the last third as a
-/// solid band over the trees, which reads as a fault and not as a dusk.
+/// Why it matters: a sky, a wall or a road in a flat colour covers the
+/// terminal as a solid block, though nothing in it is the scene's subject.
 #[test]
-fn the_whole_murmuration_sky_shows_the_terminal() {
+fn an_overlay_ground_shows_the_terminal() {
     for name in THEMES {
         // Given:
         let config = config(
-            &format!("sky-{name}"),
+            &format!("ground-{name}"),
             &format!("theme = \"{name}\"\nbackground = \"terminal\"\n"),
         );
 
-        // When:
-        let buffer = frame(&["hearth", "murmuration", "--seed", "7"], &config);
+        for kind in OVERLAY_GROUNDS {
+            // When:
+            let buffer = frame(&["hearth", kind.name(), "--seed", "7"], &config);
 
-        // Then:
-        assert!(!shows(&buffer, palette(name).overlay), "{name}");
+            // Then:
+            assert!(
+                !shows(&buffer, palette(name).overlay),
+                "{name} {}",
+                kind.name()
+            );
+        }
     }
 }
 
