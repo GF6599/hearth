@@ -153,6 +153,16 @@ enum Part {
     Tyre,
 }
 
+/// A tyre is darker than the painted road. On a clear road it is in muted,
+/// because in the base it would be a hole.
+fn tyre(palette: &Palette) -> Color {
+    if palette.see_through {
+        palette.muted
+    } else {
+        palette.base
+    }
+}
+
 /// Mixes `colour` into each pixel the box from `left` to `right` across and
 /// `top` to `bottom` down covers, by the share it covers. The pixel at
 /// (x, y) spans x to x + 1 and y to y + 1.
@@ -560,7 +570,8 @@ impl Drive {
                     let colour = match *letter {
                         b'.' => continue,
                         _ if cells_down < DETAIL => self.palette.gold,
-                        b'W' | b'T' => self.palette.base,
+                        b'W' => self.palette.base,
+                        b'T' => tyre(self.palette),
                         b'L' => self.palette.love,
                         b'P' => self.palette.text,
                         _ => self.palette.gold,
@@ -619,7 +630,8 @@ impl Drive {
         };
         let colour = |part: Part| match part {
             Part::Body => palette.iris,
-            Part::Window | Part::Tyre => palette.base,
+            Part::Window => palette.base,
+            Part::Tyre => tyre(palette),
             Part::Light => palette.love,
             Part::Plate => palette.text,
         };

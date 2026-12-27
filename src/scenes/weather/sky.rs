@@ -1011,18 +1011,17 @@ impl Sky {
             hours.land
         };
         let [ridge, far, near] = self.lines;
-        let fog = (hours.fog, palette.see_through);
         // Fog hides the furthest ridge.
         if weather != Type::Fog {
             hill(&mut canvas, palette, |x| ridge.at(x, w, h), land.ridge);
         }
-        self.fog(&mut canvas, weather, fog, 0, t);
+        self.fog(&mut canvas, weather, hours.fog, 0, t);
         let far_line = |x: f32| far.at(x, w, h);
         hill(&mut canvas, palette, far_line, land.far);
         light_crest(&mut canvas, far_line, land.far_lit, light, FAR_RIM);
         let windy = weather == Type::Wind;
         self.far_pines(&mut canvas, land, light, windy.then_some(t));
-        self.fog(&mut canvas, weather, fog, 1, t);
+        self.fog(&mut canvas, weather, hours.fog, 1, t);
         let lying = if weather == Type::Snow {
             self.lying(h)
         } else {
@@ -1034,7 +1033,7 @@ impl Sky {
         self.grass(&mut canvas, land, windy.then_some(t));
         self.near_pines(&mut canvas, land, light, windy.then_some(t));
         self.cottage(&mut canvas, land, day, t);
-        self.fog(&mut canvas, weather, fog, 2, t);
+        self.fog(&mut canvas, weather, hours.fog, 2, t);
         match weather {
             Type::Rain => self.rain(&mut canvas, RAIN, hours, t),
             Type::Snow => self.snow(&mut canvas, hours.flake, lying, t),
@@ -1104,7 +1103,8 @@ impl Sky {
                     if y - back < FALL_TOP as f32 {
                         break;
                     }
-                    let share = (0.3 + 0.5 * fall.depth) * (1.0 - back / streak);
+                    let head = canvas.strength(0.3 + 0.5 * fall.depth);
+                    let share = head * (1.0 - back / streak);
                     blend_at(
                         canvas,
                         (x - slant * back, y - back),
@@ -1315,7 +1315,7 @@ impl Sky {
             let y = top + (floor - top) * (0.15 + 0.7 * line.row);
             let long = w * (GUST_SPAN.0 + (GUST_SPAN.1 - GUST_SPAN.0) * line.long);
             let head = w * line.start + line.life * GUST * GUST_SPEED * w;
-            let shows = GUST_SHARE * (line.life * PI).sin();
+            let shows = canvas.strength(GUST_SHARE) * (line.life * PI).sin();
             for back in 0..long as usize {
                 let along = 1.0 - back as f32 / long;
                 // The last fifth of the line curls up and back, as a gust
@@ -1508,7 +1508,7 @@ impl Sky {
             let rise = puff as f32;
             let x = chimney + 1.0 + rise * 0.6 + sine(t, 1.5, -rise * 0.6) * 1.2;
             let y = top - 7.0 - rise * 1.4;
-            let share = octant::stepped(0.45 * (1.0 - rise / 10.0), SHADE_STEPS);
+            let share = octant::stepped(canvas.strength(0.45) * (1.0 - rise / 10.0), SHADE_STEPS);
             blend_at(canvas, (x, y), land.smoke, share);
         }
     }
@@ -1636,18 +1636,18 @@ impl Sky {
         }
     }
 
-    fn fog(
-        &self,
-        canvas: &mut Canvas,
-        weather: Type,
-        (colour, clear): (Color, bool),
-        depth: u8,
-        t: f64,
-    ) {
+    fn fog(&self, canvas: &mut Canvas, weather: Type, colour: Color, depth: u8, t: f64) {
         if weather != Type::Fog {
             return;
         }
         let (w, h) = (canvas.width(), canvas.height());
+        // A whole bank behind the credit, in the bottom row of cells, would
+        // hide it.
+        let floor = if canvas.is_see_through() {
+            h.saturating_sub(CELL_HEIGHT)
+        } else {
+            h
+        };
         let (wf, hf) = (w as f32, h as f32);
         for (&(middle, half, thickest, speed, lies), phase) in FOG.iter().zip(self.fog_phases) {
             if lies != depth {
@@ -1656,14 +1656,10 @@ impl Sky {
             let (middle, half) = (middle * hf, half * hf);
             let drifted = cycle(t, speed / CLOUD_PANE.0, 0.0);
             let top = (middle - half).floor().max(0.0) as usize;
-            let bottom = ((middle + half).ceil() as usize).min(h);
+            let bottom = ((middle + half).ceil() as usize).min(floor);
             for y in top..bottom {
                 let off = (y as f32 - middle) / half;
-                // A canvas paints a colour over a see-through base from a
-                // half on, and no bank is that thick but at its heart, so
-                // there each bank is as thick as it can be.
-                let heart = if clear { 1.0 } else { thickest };
-                let thick = heart * (1.0 - off * off).max(0.0);
+                let thick = canvas.strength(thickest) * (1.0 - off * off).max(0.0);
                 for x in 0..w {
                     let along = (x as f32 / wf - drifted) * TAU;
                     let wave = 0.55
