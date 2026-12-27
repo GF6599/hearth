@@ -1277,3 +1277,38 @@ fn over_the_terminal_background_nothing_mixes_with_the_base() {
     }
     let _ = fs::remove_dir_all(&repo);
 }
+
+/// Over the terminal's background the bed of the river is clear.
+/// Given: the scene over a repository with branches in flat Rose Pine,
+/// whose base is the terminal's own background.
+/// When: it ticks and renders over a few seconds.
+/// Then: no pixel shows the bed, in the overlay or in the overlay lit by
+/// the sand of a bank, and the water of a lane still shows.
+///
+/// Why it matters: the bed fills the river from bank to bank behind the
+/// lanes, so painted it covers a transparent terminal down the whole pane.
+#[test]
+fn over_the_terminal_background_the_bed_is_clear() {
+    // Given:
+    let repo = branched("bed");
+    let palette = &theme::FLAT_THEMES[theme::position("rose-pine").unwrap()];
+    let mut scene = landed_in(Corpus::default().with_history_root(repo.clone()), palette);
+    for tick in 0..100 {
+        // When:
+        scene.tick(AREA);
+        let grid = pixels::colours(&render(&scene, AREA, AREA), AREA);
+
+        // Then:
+        let mut water = 0;
+        for colour in grid.iter().flatten().copied() {
+            assert!(
+                colour != palette.overlay
+                    && !pixels::between(colour, palette.overlay, palette.gold),
+                "tick {tick}: {colour:?} is the bed"
+            );
+            water += usize::from(pixels::between(colour, palette.pine, palette.foam));
+        }
+        assert!(water > 0, "tick {tick}: no water");
+    }
+    let _ = fs::remove_dir_all(&repo);
+}
