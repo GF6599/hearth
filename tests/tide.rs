@@ -768,6 +768,47 @@ fn over_the_terminal_background_nothing_mixes_with_the_base() {
     }
 }
 
+/// Over the terminal's background the sand is clear, wet or dry.
+/// Given: the scene in flat Rose Pine, whose base is the terminal's own
+/// background.
+/// When: it ticks and renders over two minutes.
+/// Then: every pixel is clear, sea, a shell or a pebble, and some sea and
+/// some clear beach show in each frame.
+///
+/// Why it matters: the sand fills the half of the pane that the sea leaves,
+/// so with it painted no part of a transparent terminal shows.
+#[test]
+fn over_the_terminal_background_the_sand_is_clear() {
+    // Given:
+    let palette = &theme::FLAT_THEMES[theme::position("rose-pine").unwrap()];
+    let mut scene = Tide::new(Rng::seed_from_u64(7), palette);
+    for tick in 0..2000 {
+        scene.tick(AREA);
+        if tick % 100 != 0 {
+            continue;
+        }
+
+        // When:
+        let grid = pixels(&render(&scene, AREA, AREA), AREA);
+
+        // Then:
+        let (mut clear, mut sea) = (0, 0);
+        for colour in grid.iter().flatten().copied() {
+            if colour == palette.base {
+                clear += 1;
+            } else if is_sea(colour) {
+                sea += 1;
+            } else {
+                assert!(!is_sand(colour), "tick {tick}: {colour:?} is sand");
+            }
+        }
+        assert!(
+            clear > 0 && sea > 0,
+            "tick {tick}: {clear} clear, {sea} sea"
+        );
+    }
+}
+
 fn cues_of_one_tick(scene: &mut Tide, area: Rect) -> Vec<Cue> {
     scene.tick(area);
     let mut cues = Vec::new();
