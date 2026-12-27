@@ -174,7 +174,8 @@ impl Shades {
                 octant::mix(palette.overlay, palette.gold, SHALLOWS[0]),
                 octant::mix(palette.overlay, palette.gold, SHALLOWS[1]),
                 palette.overlay,
-            ],
+            ]
+            .map(|bed| palette.ground(bed)),
         }
     }
 }
