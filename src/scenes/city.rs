@@ -181,20 +181,20 @@ impl Shades {
     fn new(palette: &Palette) -> Self {
         let step = |shade: usize| shade as f32 / (WALL_SHADES - 1) as f32;
         let near = std::array::from_fn(|shade| {
-            octant::blend(
+            palette.ground(octant::blend(
                 palette,
                 palette.overlay,
                 palette.pine,
                 NEAR_LIGHT * step(shade),
-            )
+            ))
         });
         let far = std::array::from_fn(|shade| {
-            octant::blend(
+            palette.ground(octant::blend(
                 palette,
                 palette.surface,
                 palette.overlay,
                 FAR_LIGHT * step(shade),
-            )
+            ))
         });
         let sky = std::array::from_fn(|shade| {
             let share = shade as f32 / (SKY_SHADES - 1) as f32;
