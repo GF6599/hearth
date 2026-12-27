@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use hearth::app::App;
 use hearth::config::Config;
 use hearth::corpus::Corpus;
-use hearth::octant::{CELL_HEIGHT, CELL_WIDTH};
+use hearth::octant::{self, CELL_HEIGHT, CELL_WIDTH};
 use hearth::scene::{Rng, Scene, SceneKind};
 use hearth::scenes::weather::{CREDIT, NO_LOCATION, READING, View, Weather};
 use hearth::sound::Cue;
@@ -1979,6 +1979,98 @@ fn over_the_terminal_background_the_subjects_still_show() {
             [palette.gold, palette.rose, palette.love].contains(&colour)
         });
         assert!(leaves > 0, "no leaf in the night wind on {theme}");
+    }
+}
+
+/// The faint effects of the weather still show over a clear sky.
+/// Given: flat Rose Pine and flat Rose Pine Dawn, whose base is the
+/// terminal's own background.
+/// When: a strong wind, a clear day and a rain draw, a frame after each of
+/// a hundred ticks.
+/// Then: gust lines cross the wind and smoke rises from the chimney in more
+/// than half of the frames, and the rain shows a hundred pixels of drops or
+/// more a frame.
+///
+/// Why it matters: each of these is drawn at less than half strength, and a
+/// see-through base takes no colour below a half, so without a lift the
+/// wind and the smoke are gone and most of the rain with them.
+#[test]
+fn over_the_terminal_background_the_faint_effects_still_show() {
+    const FRAMES: usize = 100;
+    for theme in ["rose-pine", "rose-pine-dawn"] {
+        let palette = &theme::FLAT_THEMES[theme::position(theme).unwrap()];
+        let frames = |body: &str, colour: Color| -> Vec<usize> {
+            // Given:
+            let mut scene = landed_in(palette, body);
+
+            // When:
+            (0..FRAMES)
+                .map(|_| {
+                    scene.tick(AREA);
+                    pixels::colours(&render(&scene), AREA)
+                        .into_iter()
+                        .flatten()
+                        .filter(|shown| *shown == colour)
+                        .count()
+                })
+                .collect()
+        };
+        let gust = octant::mix(palette.subtle, palette.text, 0.5);
+        let drop = octant::mix(palette.foam, palette.text, 0.3);
+
+        // Then:
+        for (effect, body, colour) in [
+            ("gust line", current_at(3, 12.0, 55.0, 1), gust),
+            ("smoke", current_at(0, 18.0, 5.0, 1), palette.subtle),
+        ] {
+            let shown = frames(&body, colour)
+                .iter()
+                .filter(|count| **count > 0)
+                .count();
+            assert!(
+                shown * 2 > FRAMES,
+                "a {effect} shows in {shown} of {FRAMES} frames on {theme}"
+            );
+        }
+        let drops = frames(&current_at(63, 9.0, 10.0, 1), drop);
+        let mean = drops.iter().sum::<usize>() / FRAMES;
+        assert!(mean >= 100, "{mean} pixels of rain a frame on {theme}");
+    }
+}
+
+/// The fog leaves the credit clear.
+/// Given: flat Rose Pine, whose base is the terminal's own background, and
+/// a fog.
+/// When: it drifts for five minutes.
+/// Then: no cell behind the credit is painted.
+///
+/// Why it matters: the credit is close to the fog in colour, so over a bank
+/// of fog the source of the weather cannot be read.
+#[test]
+fn over_the_terminal_background_the_fog_leaves_the_credit_clear() {
+    // Given:
+    let palette = &theme::FLAT_THEMES[theme::position("rose-pine").unwrap()];
+    let mut scene = landed_in(palette, &current_at(45, 3.0, 2.0, 1));
+    for tick in 0..5000 {
+        // When:
+        scene.tick(AREA);
+        if tick % 50 != 0 {
+            continue;
+        }
+        let shown = render(&scene);
+
+        // Then:
+        let row: String = (0..AREA.width)
+            .map(|x| shown[(x, AREA.height - 1)].symbol())
+            .collect();
+        assert!(row.contains(CREDIT), "tick {tick}: {row}");
+        for x in 0..AREA.width {
+            let back = shown[(x, AREA.height - 1)].bg;
+            assert!(
+                [palette.base, Color::Reset].contains(&back),
+                "tick {tick}: {back:?} behind column {x} of the credit"
+            );
+        }
     }
 }
 

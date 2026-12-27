@@ -1409,3 +1409,38 @@ fn over_a_see_through_base_nothing_mixes_with_it() {
         }
     }
 }
+
+/// Over a see-through base the car keeps its tyres.
+/// Given: the scene on Rose Pine with a see-through base.
+/// When: it ticks and renders over straights and curves.
+/// Then: the bottom row of pixels shows two tyres in muted, `TYRE_GAP`
+/// apart. A cell with the body, a tyre and the road keeps two of the three,
+/// so a tyre shows the two pixels of its own cell at the least.
+///
+/// Why it matters: a tyre in the base is dark on a painted road, and on a
+/// clear one it is a hole, so the car floats.
+#[test]
+fn over_a_see_through_base_the_car_keeps_its_tyres() {
+    const TYRE_GAP: usize = 18;
+    // Given:
+    let palette = &theme::FLAT_THEMES[theme::position("rose-pine").unwrap()];
+    let mut scene = Drive::new(Rng::seed_from_u64(7), palette);
+    for tick in 0..RUN {
+        // When:
+        scene.tick(AREA);
+        if tick % 50 != 0 {
+            continue;
+        }
+        let rows = pixels::colours(&render(&scene, AREA, AREA), AREA);
+
+        // Then:
+        let bottom = rows.last().unwrap();
+        let tyres = bottom.windows(TYRE_GAP + 2).any(|car| {
+            car.iter().enumerate().all(|(x, colour)| {
+                let in_a_tyre = !(2..TYRE_GAP).contains(&x);
+                (*colour == palette.muted) == in_a_tyre
+            })
+        });
+        assert!(tyres, "tick {tick}: no tyres in {bottom:?}");
+    }
+}
